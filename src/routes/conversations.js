@@ -9,6 +9,8 @@ const { callMistralOnce } = require("../services/mistral");
 
 const router = express.Router();
 
+const MAX_TOOL_STEPS = 4;
+
 function makeTitle(text) {
     const clean = text.trim().replace(/\s+/g, " ");
     return clean.length > 60 ? clean.slice(0, 57) + "..." : clean || "Nouvelle conversation";
@@ -100,7 +102,7 @@ router.delete("/conversations/:id", async (req, res) => {
 router.post("/conversations/:id/messages", async (req, res) => {
     await ensureSchema();
     try {
-        const { content, stream = true, temperature = 0.7, max_tokens = 400, webAccess = true, callerId, callerName, imageUrl, imageBase64, imageMimeType, voiceInput = false, source = "bot" } = req.body || {};
+        const { content, stream = true, temperature = 0.7, max_tokens = 1024, webAccess = true, callerId, callerName, imageUrl, imageBase64, imageMimeType, voiceInput = false, source = "bot" } = req.body || {};
         const effectiveImageUrl = imageUrl || (imageBase64 ? `data:${imageMimeType || "image/jpeg"};base64,${imageBase64}` : null);
         if ((!content || typeof content !== "string") && !effectiveImageUrl) return res.status(400).json({ error: { message: "Le champ 'content' est requis." } });
 
@@ -213,55 +215,140 @@ router.post("/conversations/:id/messages", async (req, res) => {
         }
 
         if (stream) {
-            res.setHeader("Content-Type", "text/event-stream"); res.setHeader("Cache-Control", "no-cache"); res.setHeader("Connection", "keep-alive"); res.flushHeaders();
-            let hadAudioAlready = false;
+            res.setHeader("Content-Type", "text/event-stream");
+            res.setHeader("Cache-Control", "no-cache");
+            res.setHeader("Connection", "keep-alive");
+            res.flushHeaders();
+
+            const send = payload => res.write(`data: ${JSON.stringify(payload)}\n\n`);
+
             try {
-                const body = { model: activeModels[0], messages: fullMessages, temperature, max_tokens: max_tokens, stream: true };
-                if (toolsForThisTurn) { body.tools = toolsForThisTurn; body.tool_choice = "auto"; }
-                if (body.model.includes("gpt-oss")) body.reasoning_effort = reasoningEffort;
-
-                const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${process.env.GROQ_API_KEY}` },
-                    body: JSON.stringify(body)
-                });
-
-                if (!response.ok) throw new Error(`Groq API error ${response.status}`);
-
-                const decoder = new TextDecoder();
-                let buffer = "";
+                const messages = [...fullMessages];
+                const context = { lastImageBase64, lastImageMimeType, lastImageUrl };
                 let fullText = "";
                 let finishReason = "stop";
+                let sentVoice = false;
+                let lastMedia = null;
 
-                for await (const chunk of response.body) {
-                    buffer += decoder.decode(chunk, { stream: true });
-                    const parts = buffer.split("\n\n");
-                    buffer = parts.pop();
-                    for (const part of parts) {
+                for (let step = 0; step < MAX_TOOL_STEPS; step++) {
+                    const body = { model: activeModels[0], messages, temperature, max_tokens, stream: true };
+                    if (toolsForThisTurn) { body.tools = toolsForThisTurn; body.tool_choice = "auto"; }
+                    if (body.model.includes("gpt-oss")) body.reasoning_effort = reasoningEffort;
+
+                    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${process.env.GROQ_API_KEY}` },
+                        body: JSON.stringify(body)
+                    });
+                    if (!response.ok) {
+                        const errText = await response.text().catch(() => "");
+                        throw new Error(`Groq API error ${response.status}: ${errText.slice(0, 200)}`);
+                    }
+
+                    const decoder = new TextDecoder();
+                    const calls = [];
+                    let buffer = "";
+                    let stepText = "";
+
+                    const consume = part => {
                         const line = part.trim();
-                        if (!line.startsWith("data:")) continue;
+                        if (!line.startsWith("data:")) return;
                         const data = line.slice(5).trim();
-                        if (data === "[DONE]") continue;
+                        if (!data || data === "[DONE]") return;
+                        let json;
+                        try { json = JSON.parse(data); } catch (e) { return; }
+                        const choice = json.choices?.[0];
+                        if (!choice) return;
+                        if (choice.finish_reason) finishReason = choice.finish_reason;
+                        const delta = choice.delta || {};
+                        if (delta.content) {
+                            stepText += delta.content;
+                            send({ type: "delta", delta: delta.content, done: false });
+                        }
+                        for (const piece of delta.tool_calls || []) {
+                            const index = piece.index ?? 0;
+                            const call = calls[index] || (calls[index] = { id: "", name: "", args: "" });
+                            if (piece.id) call.id = piece.id;
+                            if (piece.function?.name) call.name += piece.function.name;
+                            if (piece.function?.arguments) call.args += piece.function.arguments;
+                        }
+                    };
+
+                    for await (const chunk of response.body) {
+                        buffer += decoder.decode(chunk, { stream: true });
+                        const parts = buffer.split(/\r?\n\r?\n/);
+                        buffer = parts.pop();
+                        parts.forEach(consume);
+                    }
+                    consume(buffer + decoder.decode());
+
+                    const toolCalls = calls.filter(call => call && call.name);
+                    fullText += stepText;
+                    if (!toolCalls.length) break;
+
+                    messages.push({
+                        role: "assistant",
+                        content: stepText || null,
+                        tool_calls: toolCalls.map((call, i) => ({
+                            id: call.id || `call_${step}_${i}`,
+                            type: "function",
+                            function: { name: call.name, arguments: call.args || "{}" }
+                        }))
+                    });
+
+                    for (let i = 0; i < toolCalls.length; i++) {
+                        const call = toolCalls[i];
+                        const callId = call.id || `call_${step}_${i}`;
+                        let input = {};
+                        try { input = JSON.parse(call.args || "{}"); } catch (e) { input = {}; }
+                        send({ type: "tool_call", tool: call.name, input, done: false });
+
+                        let result;
                         try {
-                            const json = JSON.parse(data);
-                            const delta = json.choices?.[0]?.delta?.content;
-                            const reason = json.choices?.[0]?.finish_reason;
-                            if (reason) finishReason = reason;
-                            if (delta) {
-                                fullText += delta;
-                                res.write(`data: ${JSON.stringify({ type: "delta", delta: delta, done: false })}\n\n`);
+                            result = await withTimeout(executeTool(call.name, call.args, context), 60000, call.name);
+                        } catch (e) {
+                            console.error(`[tool] ${call.name} :`, e.message);
+                            result = { error: `Échec de l'outil ${call.name} : ${e.message}` };
+                        }
+
+                        if (result && result.base64) {
+                            const mediaType = result.type === "audio" ? "audio" : "image";
+                            send({ type: "media", tool: call.name, mediaType, base64: result.base64, mimeType: result.mimeType, done: false });
+                            if (mediaType === "image") {
+                                context.lastImageBase64 = result.base64;
+                                context.lastImageMimeType = result.mimeType;
+                                context.lastImageUrl = null;
+                                lastMedia = result;
+                            } else {
+                                sentVoice = true;
                             }
-                        } catch (e) {}
+                        }
+
+                        const modelFacing = result && result.base64
+                            ? { success: true, type: result.type, note: "Média généré et envoyé automatiquement à l'utilisateur." }
+                            : result;
+
+                        messages.push({ role: "tool", tool_call_id: callId, name: call.name, content: JSON.stringify(modelFacing) });
                     }
                 }
 
-                const autoVoice = await generateVoice({ text: fullText, lang: detectLanguage(fullText) }).catch(() => null);
-                if (autoVoice) res.write(`data: ${JSON.stringify({ type: "media", tool: "generate_voice", mediaType: "audio", base64: autoVoice.base64, mimeType: autoVoice.mimeType, done: false })}\n\n`);
+                if (voiceInput && !sentVoice && fullText.trim()) {
+                    const autoVoice = await generateVoice({ text: fullText, lang: detectLanguage(fullText) }).catch(() => null);
+                    if (autoVoice) send({ type: "media", tool: "generate_voice", mediaType: "audio", base64: autoVoice.base64, mimeType: autoVoice.mimeType, done: false });
+                }
 
-                await finalizeConversation(fullText, null, null, null);
-                res.write(`data: ${JSON.stringify({ type: "done", done: true, finishReason })}\n\n`); res.end();
+                await finalizeConversation(
+                    fullText || (lastMedia ? "[Image envoyée]" : ""),
+                    lastMedia ? lastMedia.base64 : null,
+                    lastMedia ? lastMedia.mimeType : null,
+                    null
+                );
+                send({ type: "done", done: true, finishReason });
+                res.end();
             } catch (e) {
-                console.error(e); res.write(`data: ${JSON.stringify({ type: "error", error: "Erreur du modèle.", done: true })}\n\n`); res.end();
+                console.error("[stream]", e.message);
+                send({ type: "error", error: "Erreur du modèle.", done: true });
+                res.end();
             }
             return;
         }
