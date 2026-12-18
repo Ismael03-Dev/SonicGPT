@@ -19,7 +19,8 @@ async function generateImage({ prompt }) {
             Authorization: `Bearer ${apiToken}`,
             "Content-Type": "application/json"
         },
-        body: JSON.stringify({ prompt })
+        body: JSON.stringify({ prompt, steps: 6 }),
+        signal: AbortSignal.timeout(45000)
     });
 
     if (!response.ok) {
