@@ -17,8 +17,9 @@ async function tavilySearch(query) {
             query,
             max_results: 5,
             search_depth: "basic",
-            include_answer: false
-        })
+            include_answer: "basic"
+        }),
+        signal: AbortSignal.timeout(20000)
     });
 
     if (!response.ok) {
@@ -28,6 +29,7 @@ async function tavilySearch(query) {
 
     const json = await response.json();
     return {
+        answer: json.answer || null,
         results: (json.results || []).map(r => ({
             title: r.title,
             url: r.url,
