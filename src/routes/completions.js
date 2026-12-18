@@ -88,7 +88,7 @@ router.post("/chat/completions", async (req, res) => {
             try {
                 sendChunk({ role: "assistant" });
                 const { content, finishReason } = await runToolLoop({
-                    model: modelConfig.mistralModel,
+                    models: [modelConfig.mistralModel],
                     messages: fullMessages,
                     tools: webAccess ? TOOLS : undefined,
                     temperature,
@@ -111,7 +111,7 @@ router.post("/chat/completions", async (req, res) => {
 
         const mediaResults = [];
         const { content, finishReason, usage } = await runToolLoop({
-            model: modelConfig.mistralModel,
+            models: [modelConfig.mistralModel],
             messages: fullMessages,
             tools: webAccess ? TOOLS : undefined,
             temperature,
