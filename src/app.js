@@ -5,6 +5,7 @@ const jwt = require("jsonwebtoken");
 const { db, ensureSchema } = require("./db");
 
 const auth = require("./middleware/auth");
+const publicGuard = require("./middleware/publicGuard");
 const publicRateLimit = require("./middleware/publicRateLimit");
 const completionsRoutes = require("./routes/completions");
 const conversationsRoutes = require("./routes/conversations");
@@ -62,8 +63,7 @@ app.use("/v1", auth, conversationsRoutes);
 app.use("/v1", auth, mediaRoutes);
 app.use("/diagnostics", diagnosticsRoutes);
 
-app.use("/public/v1", publicRateLimit, conversationsRoutes);
-app.use("/public/v1", publicRateLimit, mediaRoutes);
+app.use("/public/v1", publicGuard, publicRateLimit, conversationsRoutes, mediaRoutes);
 
 app.use((req, res) => {
     res.status(404).json({ error: { message: "Route introuvable." } });
