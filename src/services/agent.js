@@ -3,7 +3,7 @@ const { executeTool } = require("../config/tools");
 
 const MAX_TOOL_STEPS = 4;
 
-async function runToolLoop({ models, messages, tools, temperature, maxTokens, toolChoice, onToolCall, onToolResult, toolContext = {} }) {
+async function runToolLoop({ models, messages, tools, temperature, maxTokens, toolChoice, reasoningEffort, onToolCall, onToolResult, toolContext = {} }) {
     let workingMessages = [...messages];
     const context = { ...toolContext };
     const modelList = Array.isArray(models) ? models : [models];
@@ -18,9 +18,10 @@ async function runToolLoop({ models, messages, tools, temperature, maxTokens, to
                     model: modelName,
                     messages: workingMessages,
                     tools,
-                    toolChoice: step === 0 ? toolChoice : "auto", // Force seulement au 1er tour
+                    toolChoice: step === 0 ? toolChoice : "auto",
                     temperature,
-                    maxTokens
+                    maxTokens,
+                    reasoningEffort
                 });
                 break;
             } catch (e) {
@@ -57,6 +58,7 @@ async function runToolLoop({ models, messages, tools, temperature, maxTokens, to
                 if ((toolName === "generate_image" || toolName === "edit_image") && resultTool && resultTool.base64) {
                     context.lastImageBase64 = resultTool.base64;
                     context.lastImageMimeType = resultTool.mimeType;
+                    context.lastImageUrl = null;
                 }
 
                 if (onToolResult) {
