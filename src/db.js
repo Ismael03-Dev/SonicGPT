@@ -60,7 +60,11 @@ function ensureSchema() {
             )
             .then(() => migrateAddColumn("conversations", "last_image_base64", "TEXT"))
             .then(() => migrateAddColumn("conversations", "last_image_mime", "TEXT"))
-            .then(() => migrateAddColumn("conversations", "last_image_url", "TEXT"));
+            .then(() => migrateAddColumn("conversations", "last_image_url", "TEXT"))
+            .catch(e => {
+                initPromise = null;
+                throw e;
+            });
     }
     return initPromise;
 }
