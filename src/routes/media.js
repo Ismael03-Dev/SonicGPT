@@ -1,10 +1,23 @@
 const express = require("express");
 const { db, ensureSchema } = require("../db");
-const { generateImage, editImage } = require("../services/cloudflare");
+const { generateImage } = require("../services/cloudflare");
+const { editImageViaUrl } = require("../services/azadEdit");
+const { uploadBase64ToUrl } = require("../services/imageHost");
 const { generateVoice } = require("../services/ttsEdge");
 const { transcribeAudio } = require("../services/cloudflareStt");
 
 const router = express.Router();
+
+function isSafeUrl(value) {
+    let url;
+    try { url = new URL(value); } catch (e) { return false; }
+    if (!["http:", "https:"].includes(url.protocol)) return false;
+    const host = url.hostname.toLowerCase();
+    if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return false;
+    if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return false;
+    if (host === "::1" || host.startsWith("[")) return false;
+    return true;
+}
 
 async function updateLastImageForOwner(ownerId, base64, mimeType) {
     if (!ownerId) return;
@@ -56,22 +69,19 @@ router.post("/images/edit", async (req, res) => {
 
         await ensureSchema();
         const result = await db.execute({
-            sql: "SELECT last_image_base64, last_image_mime FROM conversations WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 1",
+            sql: "SELECT last_image_base64, last_image_mime, last_image_url FROM conversations WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 1",
             args: [ownerId]
         });
         const stored = result.rows[0];
 
-        if (!stored || !stored.last_image_base64) {
+        if (!stored || (!stored.last_image_base64 && !stored.last_image_url)) {
             return res.status(400).json({
                 error: { message: "Aucune image récente à modifier. Génère d'abord une image." }
             });
         }
 
-        const edited = await editImage({
-            base64: stored.last_image_base64,
-            mimeType: stored.last_image_mime,
-            instruction
-        });
+        const sourceUrl = stored.last_image_url || await uploadBase64ToUrl(stored.last_image_base64, stored.last_image_mime || "image/jpeg");
+        const edited = await editImageViaUrl(sourceUrl, instruction);
         await updateLastImageForOwner(ownerId, edited.base64, edited.mimeType);
         res.json({ base64: edited.base64, mimeType: edited.mimeType, instruction });
     } catch (e) {
@@ -106,7 +116,10 @@ router.post("/audio/transcriptions", async (req, res) => {
 
         let base64 = audioBase64;
         if (!base64) {
-            const audioResponse = await fetch(audioUrl);
+            if (!isSafeUrl(audioUrl)) {
+                return res.status(400).json({ error: { message: "audioUrl invalide." } });
+            }
+            const audioResponse = await fetch(audioUrl, { signal: AbortSignal.timeout(30000) });
             if (!audioResponse.ok) {
                 throw new Error(`AUDIO_FETCH_ERROR_${audioResponse.status}`);
             }
