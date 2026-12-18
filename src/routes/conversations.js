@@ -7,9 +7,49 @@ const { generateVoice } = require("../services/ttsEdge");
 const { detectLanguage } = require("../utils/detectLanguage");
 const { callMistralOnce } = require("../services/mistral");
 
+const { runToolLoop } = require("../services/agent");
+
 const router = express.Router();
 
 const MAX_TOOL_STEPS = 4;
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+const IDLE_RESET_MINUTES = Number(process.env.IDLE_RESET_MINUTES) || 30;
+const HISTORY_LIMIT = 16;
+const HISTORY_CHARS = 2000;
+const FALLBACK_TEXT_MODELS = ["openai/gpt-oss-20b"];
+const VISION_MODELS = ["qwen/qwen3.8-27b", "meta-llama/llama-4-scout-17b-16e-instruct"];
+
+router.use(async (req, res, next) => {
+    try {
+        await ensureSchema();
+        next();
+    } catch (e) {
+        console.error("[db] ensureSchema :", e.message);
+        res.status(500).json({ error: { message: "Base de données indisponible." } });
+    }
+});
+
+async function openGroqStream(models, baseBody) {
+    let lastError = null;
+    for (const model of models) {
+        const body = { ...baseBody, model };
+        if (!model.includes("gpt-oss")) delete body.reasoning_effort;
+        try {
+            const response = await fetch(GROQ_URL, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "Authorization": `Bearer ${process.env.GROQ_API_KEY}` },
+                body: JSON.stringify(body)
+            });
+            if (response.ok) return response;
+            const text = await response.text().catch(() => "");
+            lastError = new Error(`Groq API error ${response.status}: ${text.slice(0, 200)}`);
+        } catch (e) {
+            lastError = e;
+        }
+        console.error(`[groq] ${model} indisponible :`, lastError.message);
+    }
+    throw lastError || new Error("Aucun modèle disponible.");
+}
 
 function makeTitle(text) {
     const clean = text.trim().replace(/\s+/g, " ");
@@ -17,8 +57,11 @@ function makeTitle(text) {
 }
 
 function detectReasoningEffort(text) {
-    const complexKeywords = /(maths?|mathématiques?|équation|calcul|résous|résoudre|démontre|démonstration|physique|chimie|biologie|exercice|problème|théorème|formule|intégrale|dérivée|probabilité|statistique|code|programmation|algorithme|explique|comment fonctionne)/i;
-    return complexKeywords.test(text || "") ? "medium" : "low";
+    const value = String(text || "").trim();
+    const hard = /(maths?|mathématiques?|équation|calcul|résous|résoudre|démontre|démonstration|physique|chimie|exercice|problème|théorème|formule|intégrale|dérivée|probabilité|statistique|programmation|algorithme|debug|bug|erreur|optimis)/i;
+    if (hard.test(value) || value.length > 400) return "high";
+    if (value.length < 25) return "low";
+    return "medium";
 }
 
 function withTimeout(promise, ms, label) {
@@ -102,7 +145,7 @@ router.delete("/conversations/:id", async (req, res) => {
 router.post("/conversations/:id/messages", async (req, res) => {
     await ensureSchema();
     try {
-        const { content, stream = true, temperature = 0.7, max_tokens = 1024, webAccess = true, callerId, callerName, imageUrl, imageBase64, imageMimeType, voiceInput = false, source = "bot" } = req.body || {};
+        const { content, stream = true, temperature = 0.7, max_tokens = 1500, webAccess = true, callerId, callerName, imageUrl, imageBase64, imageMimeType, voiceInput = false, source = "bot" } = req.body || {};
         const effectiveImageUrl = imageUrl || (imageBase64 ? `data:${imageMimeType || "image/jpeg"};base64,${imageBase64}` : null);
         if ((!content || typeof content !== "string") && !effectiveImageUrl) return res.status(400).json({ error: { message: "Le champ 'content' est requis." } });
 
@@ -114,7 +157,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
             return res.status(403).json({ error: { message: "Accès refusé." } });
         }
 
-        const IDLE_RESET_MS = 5 * 60 * 1000;
+        const IDLE_RESET_MS = IDLE_RESET_MINUTES * 60 * 1000;
         const lastActivity = new Date(conversation.updated_at.replace(" ", "T") + "Z").getTime();
         const idleMs = Date.now() - lastActivity;
         let lastImageBase64 = conversation.last_image_base64 || null;
@@ -129,20 +172,19 @@ router.post("/conversations/:id/messages", async (req, res) => {
         if (imageUrl) { lastImageUrl = imageUrl; lastImageBase64 = null; lastImageMimeType = null; }
         else if (imageBase64) { lastImageBase64 = imageBase64; lastImageMimeType = imageMimeType || "image/jpeg"; lastImageUrl = null; }
 
-        const historyResult = await db.execute({ sql: "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 6", args: [req.params.id] });
-        const history = historyResult.rows.map(r => ({ role: r.role, content: String(r.content).slice(0, 600) })).reverse();
+        const historyResult = await db.execute({ sql: "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?", args: [req.params.id, HISTORY_LIMIT] });
+        const history = historyResult.rows.map(r => ({ role: r.role, content: String(r.content).slice(0, HISTORY_CHARS) })).reverse();
         const countResult = await db.execute({ sql: "SELECT COUNT(*) as total FROM messages WHERE conversation_id = ?", args: [req.params.id] });
         const isFirstMessage = Number(countResult.rows[0]?.total || 0) === 0;
 
         const userMessageContent = effectiveImageUrl ? [{ type: "text", text: content || "Décris cette image." }, { type: "image_url", image_url: { url: effectiveImageUrl } }] : content;
-        const fullMessages = [{ role: "system", content: buildSystemPrompt(callerId, callerName) }, ...history, { role: "user", content: userMessageContent }];
+        const fullMessages = [{ role: "system", content: buildSystemPrompt(callerId, callerName, source) }, ...history, { role: "user", content: userMessageContent }];
         const storedUserContent = effectiveImageUrl ? `[Image] ${content || ""}`.trim() : content;
 
         await db.execute({ sql: "INSERT INTO messages (conversation_id, role, content) VALUES (?, 'user', ?)", args: [req.params.id, storedUserContent] });
 
         const modelConfig = resolveModel(conversation.model);
-        const VISION_MODELS = ["qwen/qwen3.8-27b", "meta-llama/llama-4-scout-17b-16e-instruct"];
-        const activeModels = effectiveImageUrl ? VISION_MODELS : [modelConfig.mistralModel];
+        const activeModels = effectiveImageUrl ? VISION_MODELS : [modelConfig.mistralModel, ...FALLBACK_TEXT_MODELS.filter(m => m !== modelConfig.mistralModel)];
         const toolsForThisTurn = webAccess ? TOOLS : undefined;
 
         const reasoningEffort = detectReasoningEffort(content);
@@ -161,7 +203,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
             }
         };
 
-        const imageKeywords = /(dessine|génère|genere|crée|cree|image|dessin|illustration|photo)/i;
+        const imageKeywords = /(\b(dessine|dessiner|draw)\b|\b(génère|genere|crée|cree|fais|fabrique|montre|create|generate|make)\b[^.?!\n]{0,40}\b(image|dessin|illustration|photo|logo|affiche|wallpaper|picture)\b)/i;
         const forceImageTool = imageKeywords.test(content || "") && source === "web" && !effectiveImageUrl;
 
         if (forceImageTool && webAccess) {
@@ -229,21 +271,13 @@ router.post("/conversations/:id/messages", async (req, res) => {
                 let finishReason = "stop";
                 let sentVoice = false;
                 let lastMedia = null;
+                let imageChanged = Boolean(imageUrl || imageBase64);
 
                 for (let step = 0; step < MAX_TOOL_STEPS; step++) {
-                    const body = { model: activeModels[0], messages, temperature, max_tokens, stream: true };
+                    const body = { messages, temperature, max_tokens, stream: true, reasoning_effort: reasoningEffort };
                     if (toolsForThisTurn) { body.tools = toolsForThisTurn; body.tool_choice = "auto"; }
-                    if (body.model.includes("gpt-oss")) body.reasoning_effort = reasoningEffort;
 
-                    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${process.env.GROQ_API_KEY}` },
-                        body: JSON.stringify(body)
-                    });
-                    if (!response.ok) {
-                        const errText = await response.text().catch(() => "");
-                        throw new Error(`Groq API error ${response.status}: ${errText.slice(0, 200)}`);
-                    }
+                    const response = await openGroqStream(activeModels, body);
 
                     const decoder = new TextDecoder();
                     const calls = [];
@@ -319,6 +353,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
                                 context.lastImageMimeType = result.mimeType;
                                 context.lastImageUrl = null;
                                 lastMedia = result;
+                                imageChanged = true;
                             } else {
                                 sentVoice = true;
                             }
@@ -338,10 +373,10 @@ router.post("/conversations/:id/messages", async (req, res) => {
                 }
 
                 await finalizeConversation(
-                    fullText || (lastMedia ? "[Image envoyée]" : ""),
-                    lastMedia ? lastMedia.base64 : null,
-                    lastMedia ? lastMedia.mimeType : null,
-                    null
+                    fullText || (lastMedia ? "[Image envoyée]" : "[Réponse vide]"),
+                    imageChanged ? context.lastImageBase64 : null,
+                    imageChanged ? context.lastImageMimeType : null,
+                    imageChanged ? context.lastImageUrl : null
                 );
                 send({ type: "done", done: true, finishReason });
                 res.end();
@@ -354,9 +389,32 @@ router.post("/conversations/:id/messages", async (req, res) => {
         }
 
         try {
-            const result = await callMistralOnce({ model: activeModels[0], messages: fullMessages, tools: toolsForThisTurn, toolChoice: "auto", temperature, maxTokens: max_tokens, reasoningEffort });
-            await finalizeConversation(result.message.content || "", null, null, null);
-            res.json({ role: "assistant", content: result.message.content || "", media: [] });
+            const media = [];
+            const result = await runToolLoop({
+                models: activeModels,
+                messages: fullMessages,
+                tools: toolsForThisTurn,
+                temperature,
+                maxTokens: max_tokens,
+                reasoningEffort,
+                toolContext: { lastImageBase64, lastImageMimeType, lastImageUrl },
+                onToolResult: ({ name, result: toolResult }) => {
+                    if (toolResult && toolResult.base64) {
+                        media.push({ tool: name, mediaType: toolResult.type === "audio" ? "audio" : "image", base64: toolResult.base64, mimeType: toolResult.mimeType });
+                    }
+                }
+            });
+
+            const finalText = result.content || (media.length ? "Voilà ! 🎨" : "");
+            const newImage = media.filter(m => m.mediaType === "image").pop();
+            const userImage = Boolean(imageUrl || imageBase64);
+            await finalizeConversation(
+                finalText || "[Réponse vide]",
+                newImage ? newImage.base64 : (userImage ? lastImageBase64 : null),
+                newImage ? newImage.mimeType : (userImage ? lastImageMimeType : null),
+                newImage ? null : (userImage ? lastImageUrl : null)
+            );
+            res.json({ role: "assistant", content: finalText, media });
         } catch (e) {
             console.error(e);
             res.status(500).json({ error: { message: "Erreur du modèle." } });
