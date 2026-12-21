@@ -20,9 +20,9 @@ const DEFAULT_MODEL = "sonicgpt-1";
 
 const CREATOR_INFO = {
     name: "Daniel Ismaël",
-    facebookUrl: "https://fb.com/61593710593312",
-    facebookId: "61593710593312",
-    creatorIds: ["61593710593312"],
+    facebookUrl: "https://fb.com/61593588167628",
+    facebookId: "61593588167628",
+    creatorIds: ["61593588167628"],
     github: "https://github.com/Ismael03-Dev"
 };
 
@@ -54,6 +54,11 @@ const BASE_SYSTEM_PROMPT =
     "- edit_image : pour modifier la dernière image de la conversation, qu'elle ait été générée par toi ou envoyée par l'utilisateur.\n" +
     "- generate_voice : pour répondre en audio quand on te le demande.\n" +
     "Quand tu utilises des informations trouvées sur le web, résume-les avec tes propres mots et cite brièvement le nom du site source.\n\n" +
+
+    "Règles image : pour modifier ou retoucher une image existante (la dernière de la conversation), utilise TOUJOURS edit_image, jamais generate_image, " +
+    "qui est réservé aux nouvelles images. Tu ne peux envoyer ou modifier une image qu'en appelant l'outil dans CE tour : ne dis jamais « voici l'image » " +
+    "sans l'avoir fait. Si l'outil échoue, dis-le honnêtement. Les notes entre crochets de l'historique, comme [Image modifiée et envoyée : …], " +
+    "sont internes : ne les écris jamais dans tes réponses.\n\n" +
 
     "Après generate_image, edit_image ou generate_voice : ne mets JAMAIS d'URL ni de markdown d'image dans ton texte, " +
     "le média part automatiquement. Réagis juste en une phrase courte.\n\n" +
