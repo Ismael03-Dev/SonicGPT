@@ -1,5 +1,6 @@
 const { callMistralOnce } = require("./mistral");
 const { executeTool } = require("../config/tools");
+const { claimsImage, modelFacing, NUDGE } = require("./imageGuard");
 
 const MAX_TOOL_STEPS = 4;
 
@@ -7,6 +8,9 @@ async function runToolLoop({ models, messages, tools, temperature, maxTokens, to
     let workingMessages = [...messages];
     const context = { ...toolContext };
     const modelList = Array.isArray(models) ? models : [models];
+    let producedMedia = false;
+    let nudged = false;
+    let forceTool = false;
 
     for (let step = 0; step < MAX_TOOL_STEPS; step++) {
         let lastError = null;
@@ -18,7 +22,7 @@ async function runToolLoop({ models, messages, tools, temperature, maxTokens, to
                     model: modelName,
                     messages: workingMessages,
                     tools,
-                    toolChoice: step === 0 ? toolChoice : "auto",
+                    toolChoice: forceTool ? "required" : (step === 0 ? toolChoice : "auto"),
                     temperature,
                     maxTokens,
                     reasoningEffort
@@ -34,6 +38,7 @@ async function runToolLoop({ models, messages, tools, temperature, maxTokens, to
             throw lastError || new Error("Aucun modèle n'a pu répondre.");
         }
 
+        forceTool = false;
         const { message, finishReason, usage } = result;
 
         if (message.tool_calls && message.tool_calls.length > 0) {
@@ -61,13 +66,13 @@ async function runToolLoop({ models, messages, tools, temperature, maxTokens, to
                     context.lastImageUrl = null;
                 }
 
+                if (resultTool && resultTool.base64) producedMedia = true;
+
                 if (onToolResult) {
                     onToolResult({ name: toolName, result: resultTool });
                 }
 
-                const modelFacingResult = resultTool.base64
-                    ? { success: true, type: resultTool.type, note: "Média généré et envoyé automatiquement à l'utilisateur." }
-                    : resultTool;
+                const modelFacingResult = modelFacing(resultTool);
 
                 workingMessages.push({
                     role: "tool",
@@ -76,6 +81,13 @@ async function runToolLoop({ models, messages, tools, temperature, maxTokens, to
                     content: JSON.stringify(modelFacingResult)
                 });
             }
+            continue;
+        }
+
+        if (tools && !producedMedia && !nudged && claimsImage(message.content)) {
+            nudged = true;
+            forceTool = true;
+            workingMessages.push({ role: "system", content: NUDGE });
             continue;
         }
 
