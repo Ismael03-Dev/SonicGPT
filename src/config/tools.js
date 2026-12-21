@@ -101,16 +101,25 @@ async function executeTool(name, rawArgs, context = {}) {
             return { type: "image", base64: result.base64, mimeType: result.mimeType, prompt: args.prompt };
         }
         if (name === "edit_image") {
+            const editWithRetry = async imageUrl => {
+                try {
+                    return await editImageViaUrl(imageUrl, args.instruction);
+                } catch (e) {
+                    if (!String(e.message).startsWith("AZAD_EDIT_")) throw e;
+                    return await editImageViaUrl(imageUrl, args.instruction);
+                }
+            };
+
             if (!args.instruction) return { error: "Le paramètre 'instruction' est requis." };
 
             if (context.lastImageUrl) {
-                const result = await editImageViaUrl(context.lastImageUrl, args.instruction);
+                const result = await editWithRetry(context.lastImageUrl);
                 return { type: "image", base64: result.base64, mimeType: result.mimeType, prompt: args.instruction };
             }
 
             if (context.lastImageBase64) {
                 const hostedUrl = await uploadBase64ToUrl(context.lastImageBase64, context.lastImageMimeType || "image/jpeg");
-                const result = await editImageViaUrl(hostedUrl, args.instruction);
+                const result = await editWithRetry(hostedUrl);
                 return { type: "image", base64: result.base64, mimeType: result.mimeType, prompt: args.instruction };
             }
 
