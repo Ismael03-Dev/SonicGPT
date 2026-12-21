@@ -8,6 +8,7 @@ const { detectLanguage } = require("../utils/detectLanguage");
 const { callMistralOnce } = require("../services/mistral");
 
 const { runToolLoop } = require("../services/agent");
+const { claimsImage, modelFacing, mediaMarker, NUDGE } = require("../services/imageGuard");
 
 const router = express.Router();
 
@@ -271,11 +272,16 @@ router.post("/conversations/:id/messages", async (req, res) => {
                 let finishReason = "stop";
                 let sentVoice = false;
                 let lastMedia = null;
+                let lastMediaTool = null;
+                let producedMedia = false;
+                let nudged = false;
+                let forceTool = false;
                 let imageChanged = Boolean(imageUrl || imageBase64);
 
                 for (let step = 0; step < MAX_TOOL_STEPS; step++) {
                     const body = { messages, temperature, max_tokens, stream: true, reasoning_effort: reasoningEffort };
-                    if (toolsForThisTurn) { body.tools = toolsForThisTurn; body.tool_choice = "auto"; }
+                    if (toolsForThisTurn) { body.tools = toolsForThisTurn; body.tool_choice = forceTool ? "required" : "auto"; }
+                    forceTool = false;
 
                     const response = await openGroqStream(activeModels, body);
 
@@ -297,7 +303,6 @@ router.post("/conversations/:id/messages", async (req, res) => {
                         const delta = choice.delta || {};
                         if (delta.content) {
                             stepText += delta.content;
-                            send({ type: "delta", delta: delta.content, done: false });
                         }
                         for (const piece of delta.tool_calls || []) {
                             const index = piece.index ?? 0;
@@ -317,7 +322,18 @@ router.post("/conversations/:id/messages", async (req, res) => {
                     consume(buffer + decoder.decode());
 
                     const toolCalls = calls.filter(call => call && call.name);
-                    fullText += stepText;
+
+                    if (!toolCalls.length && toolsForThisTurn && !producedMedia && !nudged && claimsImage(stepText)) {
+                        nudged = true;
+                        forceTool = true;
+                        messages.push({ role: "system", content: NUDGE });
+                        continue;
+                    }
+
+                    if (stepText) {
+                        fullText += stepText;
+                        send({ type: "delta", delta: stepText, done: false });
+                    }
                     if (!toolCalls.length) break;
 
                     messages.push({
@@ -339,7 +355,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
 
                         let result;
                         try {
-                            result = await withTimeout(executeTool(call.name, call.args, context), 60000, call.name);
+                            result = await withTimeout(executeTool(call.name, call.args, context), 90000, call.name);
                         } catch (e) {
                             console.error(`[tool] ${call.name} :`, e.message);
                             result = { error: `Échec de l'outil ${call.name} : ${e.message}` };
@@ -348,22 +364,20 @@ router.post("/conversations/:id/messages", async (req, res) => {
                         if (result && result.base64) {
                             const mediaType = result.type === "audio" ? "audio" : "image";
                             send({ type: "media", tool: call.name, mediaType, base64: result.base64, mimeType: result.mimeType, done: false });
+                            producedMedia = true;
                             if (mediaType === "image") {
                                 context.lastImageBase64 = result.base64;
                                 context.lastImageMimeType = result.mimeType;
                                 context.lastImageUrl = null;
                                 lastMedia = result;
+                                lastMediaTool = call.name;
                                 imageChanged = true;
                             } else {
                                 sentVoice = true;
                             }
                         }
 
-                        const modelFacing = result && result.base64
-                            ? { success: true, type: result.type, note: "Média généré et envoyé automatiquement à l'utilisateur." }
-                            : result;
-
-                        messages.push({ role: "tool", tool_call_id: callId, name: call.name, content: JSON.stringify(modelFacing) });
+                        messages.push({ role: "tool", tool_call_id: callId, name: call.name, content: JSON.stringify(modelFacing(result)) });
                     }
                 }
 
@@ -373,7 +387,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
                 }
 
                 await finalizeConversation(
-                    fullText || (lastMedia ? "[Image envoyée]" : "[Réponse vide]"),
+                    [fullText, lastMedia ? mediaMarker(lastMediaTool, lastMedia.prompt) : ""].filter(Boolean).join("\n") || "[Réponse vide]",
                     imageChanged ? context.lastImageBase64 : null,
                     imageChanged ? context.lastImageMimeType : null,
                     imageChanged ? context.lastImageUrl : null
