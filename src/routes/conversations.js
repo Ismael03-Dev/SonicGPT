@@ -8,6 +8,9 @@ const { detectLanguage } = require("../utils/detectLanguage");
 const { callMistralOnce } = require("../services/mistral");
 
 const { runToolLoop } = require("../services/agent");
+const { consume, reject } = require("../services/quota");
+const memory = require("../services/memory");
+const { collectSources, uniqueSources } = require("../services/sources");
 const { claimsImage, modelFacing, mediaMarker, NUDGE } = require("../services/imageGuard");
 
 const router = express.Router();
@@ -127,6 +130,15 @@ router.get("/conversations/:id", async (req, res) => {
     } catch (e) { console.error(e); res.status(500).json({ error: { message: "Erreur serveur." } }); }
 });
 
+router.delete("/memories", async (req, res) => {
+    try {
+        const subject = memory.subjectOf(req, req.query.callerId);
+        if (!subject) return res.status(400).json({ error: { message: "callerId requis." } });
+        await memory.clear(subject);
+        res.json({ message: "Mémoire effacée." });
+    } catch (e) { console.error(e); res.status(500).json({ error: { message: "Erreur serveur." } }); }
+});
+
 router.delete("/conversations/:id", async (req, res) => {
     await ensureSchema();
     try {
@@ -158,6 +170,9 @@ router.post("/conversations/:id/messages", async (req, res) => {
             return res.status(403).json({ error: { message: "Accès refusé." } });
         }
 
+        const quota = await consume(req, callerId);
+        if (!quota.allowed) return reject(res, quota);
+
         const chosenModel = modelIn && MODELS[modelIn] ? modelIn : conversation.model;
         const modelConfig = resolveModel(chosenModel);
         const temperature = tempIn ?? modelConfig.temperature;
@@ -172,7 +187,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
         let lastImageBase64 = conversation.last_image_base64 || null;
         let lastImageMimeType = conversation.last_image_mime || null;
         let lastImageUrl = conversation.last_image_url || null;
-        if (idleMs > IDLE_RESET_MS) {
+        if (!req.user && idleMs > IDLE_RESET_MS) {
             await db.execute({ sql: "DELETE FROM messages WHERE conversation_id = ?", args: [req.params.id] });
             await db.execute({ sql: "UPDATE conversations SET last_image_base64 = NULL, last_image_mime = NULL, last_image_url = NULL WHERE id = ?", args: [req.params.id] });
             lastImageBase64 = null; lastImageMimeType = null; lastImageUrl = null;
@@ -187,7 +202,8 @@ router.post("/conversations/:id/messages", async (req, res) => {
         const isFirstMessage = Number(countResult.rows[0]?.total || 0) === 0;
 
         const userMessageContent = effectiveImageUrl ? [{ type: "text", text: content || "Décris cette image." }, { type: "image_url", image_url: { url: effectiveImageUrl } }] : content;
-        const fullMessages = [{ role: "system", content: buildSystemPrompt(req.user ? req.user.userId : callerId, req.user ? null : callerName, source, modelConfig) }, ...history, { role: "user", content: userMessageContent }];
+        const memoryCtx = await memory.context(req, callerId);
+        const fullMessages = [{ role: "system", content: buildSystemPrompt(req.user ? req.user.userId : callerId, req.user ? null : callerName, source, modelConfig, memoryCtx.facts) }, ...history, { role: "user", content: userMessageContent }];
         const storedUserContent = effectiveImageUrl ? `[Image] ${content || ""}`.trim() : content;
 
         await db.execute({ sql: "INSERT INTO messages (conversation_id, role, content) VALUES (?, 'user', ?)", args: [req.params.id, storedUserContent] });
@@ -280,6 +296,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
                 let finishReason = "stop";
                 let sentVoice = false;
                 let lastMedia = null;
+                const sources = [];
                 let lastMediaTool = null;
                 let producedMedia = false;
                 let nudged = false;
@@ -368,6 +385,8 @@ router.post("/conversations/:id/messages", async (req, res) => {
                             result = { error: `Échec de l'outil ${call.name} : ${e.message}` };
                         }
 
+                        collectSources(call.name, result, sources);
+
                         if (result && result.base64) {
                             const mediaType = result.type === "audio" ? "audio" : "image";
                             send({ type: "media", tool: call.name, mediaType, base64: result.base64, mimeType: result.mimeType, done: false });
@@ -399,7 +418,9 @@ router.post("/conversations/:id/messages", async (req, res) => {
                     imageChanged ? context.lastImageMimeType : null,
                     imageChanged ? context.lastImageUrl : null
                 );
+                if (sources.length) send({ type: "sources", sources: uniqueSources(sources), done: false });
                 send({ type: "done", done: true, finishReason });
+                if (memoryCtx.subject) await memory.rememberSafe(memoryCtx.subject, content);
                 res.end();
             } catch (e) {
                 console.error("[stream]", e.message);
@@ -435,6 +456,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
                 newImage ? newImage.mimeType : (userImage ? lastImageMimeType : null),
                 newImage ? null : (userImage ? lastImageUrl : null)
             );
+            if (memoryCtx.subject) await memory.rememberSafe(memoryCtx.subject, content);
             res.json({ role: "assistant", content: finalText, media });
         } catch (e) {
             console.error(e);
