@@ -27,6 +27,7 @@ module.exports = `
     <div class="side-top"><img src="${LOGO}" alt=""><b>SonicGPT</b></div>
     <button id="newChatBtn" class="new-chat">${I.plus}Nouvelle conversation</button>
     <div id="convList" class="conv-list"></div>
+    <button id="keysBtn" class="side-link">${I.key}Clés API</button>
     <div class="profile">
       <img id="userAvatar" alt="">
       <span id="userName">Utilisateur</span>
@@ -55,7 +56,10 @@ module.exports = `
         <div class="tools">
           <input type="file" id="fileInput" accept="image/*" style="display:none">
           <button id="attachBtn" class="tool" aria-label="Joindre une image">${I.plus}</button>
-          <span class="chip">SonicGPT</span>
+          <div class="model-wrap">
+            <button id="modelBtn" type="button" class="chip" aria-haspopup="listbox" aria-expanded="false"><span id="modelLabel">SonicGPT-1</span>${I.chevron}</button>
+            <div id="modelMenu" class="menu" role="listbox"></div>
+          </div>
           <span class="spacer"></span>
           <button id="micBtn" class="tool" aria-label="Dicter un message">${I.mic}</button>
           <button id="sendBtn" aria-label="Envoyer">${I.up}</button>
@@ -64,6 +68,23 @@ module.exports = `
       <p class="foot">SonicGPT peut se tromper. Vérifie les informations importantes.</p>
     </div>
   </main>
+</div>
+
+<div id="keysModal" class="modal" role="dialog" aria-label="Clés API">
+  <div class="modal-card">
+    <div class="modal-head"><h3>Clés API</h3><button id="closeKeys" class="round" aria-label="Fermer">${I.x}</button></div>
+    <p class="muted">Utilise SonicGPT dans tes propres applications, avec un format compatible OpenAI. Garde tes clés secrètes.</p>
+    <div id="newKeyBox" class="newkey" style="display:none">
+      <small>Copie cette clé maintenant : elle ne sera plus jamais affichée.</small>
+      <div class="newkey-row"><code id="newKeyValue"></code><button id="copyKey" class="copy" type="button">${I.copy}<em>Copier</em></button></div>
+    </div>
+    <form id="keyForm" class="keyform">
+      <input id="keyName" maxlength="40" placeholder="Nom de la clé (ex : mon site)" required>
+      <button type="submit">Créer une clé</button>
+    </form>
+    <div id="keyList" class="keylist"></div>
+    <pre id="keyDoc" class="keydoc"></pre>
+  </div>
 </div>
 
 <div id="lightbox" role="dialog" aria-label="Aperçu de l'image">
