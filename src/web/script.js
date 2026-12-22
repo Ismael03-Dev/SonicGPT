@@ -1,9 +1,9 @@
 module.exports = String.raw`
 var $ = function (id) { return document.getElementById(id); };
-var ids = ["loginScreen","app","overlay","sidebar","newChatBtn","topNewBtn","menuBtn","convList","userAvatar","userName","logoutBtn","panel","scroll","heroTitle","messages","suggest","preview","previewImg","removeImg","textInput","fileInput","attachBtn","micBtn","sendBtn","lightbox","lightboxImg","downloadBtn","closeLightbox"];
+var ids = ["loginScreen","app","overlay","sidebar","newChatBtn","topNewBtn","menuBtn","convList","userAvatar","userName","logoutBtn","panel","scroll","heroTitle","messages","suggest","modelBtn","modelLabel","modelMenu","keysBtn","keysModal","closeKeys","newKeyBox","newKeyValue","copyKey","keyForm","keyName","keyList","keyDoc","preview","previewImg","removeImg","textInput","fileInput","attachBtn","micBtn","sendBtn","lightbox","lightboxImg","downloadBtn","closeLightbox"];
 var els = {};
 ids.forEach(function (id) { els[id] = $(id); });
-var state = { token: null, user: null, conversationId: null, pendingImage: null, recorder: null, recording: false, chunks: [], busy: false };
+var state = { model: localStorage.getItem("sonicgpt_model") || "sonicgpt-1", models: [], token: null, user: null, conversationId: null, pendingImage: null, recorder: null, recording: false, chunks: [], busy: false };
 var TICK = String.fromCharCode(96);
 var FENCE = new RegExp(TICK + TICK + TICK + "([\\s\\S]*?)" + TICK + TICK + TICK, "g");
 var INLINE = new RegExp(TICK + "([^" + TICK + "\\n]+)" + TICK, "g");
@@ -145,6 +145,7 @@ function showApp() {
   if (state.user.avatarUrl) els.userAvatar.src = state.user.avatarUrl;
   els.heroTitle.textContent = first ? hello + " " + first + ", par quoi on commence ?" : hello + ", que veux-tu créer ?";
   loadConversations();
+  loadModels();
 }
 
 function groupLabel(value) {
@@ -300,10 +301,10 @@ async function request(text, img) {
 
   try {
     if (isNew) {
-      var created = await fetch("/v1/conversations", { method: "POST", headers: jsonAuth(), body: JSON.stringify({ model: "sonicgpt-1", ownerId: state.user.userId }) });
+      var created = await fetch("/v1/conversations", { method: "POST", headers: jsonAuth(), body: JSON.stringify({ model: state.model, ownerId: state.user.userId }) });
       state.conversationId = (await created.json()).id;
     }
-    var payload = { content: text, stream: true, callerId: state.user.userId, webAccess: true, source: "web" };
+    var payload = { content: text, model: state.model, stream: true, callerId: state.user.userId, webAccess: true, source: "web" };
     if (img) { payload.imageBase64 = img.base64; payload.imageMimeType = img.mimeType; }
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, 150000);
@@ -332,6 +333,91 @@ async function request(text, img) {
     els.sendBtn.disabled = false;
     els.textInput.focus();
   }
+}
+
+async function loadModels() {
+  try {
+    var res = await fetch("/v1/models", { headers: auth() });
+    state.models = (await res.json()).data || [];
+    if (!state.models.some(function (m) { return m.id === state.model; })) state.model = "sonicgpt-1";
+    renderModels();
+  } catch (e) { console.error(e); }
+}
+
+function renderModels() {
+  var current = state.models.filter(function (m) { return m.id === state.model; })[0];
+  els.modelLabel.textContent = current ? (current.label || current.id) : state.model;
+  els.modelMenu.innerHTML = "";
+  state.models.forEach(function (m) {
+    var item = document.createElement("button");
+    item.type = "button";
+    item.className = m.id === state.model ? "on" : "";
+    item.innerHTML = "<div><b></b><span></span></div>" + (m.id === state.model ? ICONS.check : "");
+    item.querySelector("b").textContent = m.label || m.id;
+    item.querySelector("span").textContent = m.description || "";
+    item.onclick = function () {
+      state.model = m.id;
+      localStorage.setItem("sonicgpt_model", m.id);
+      toggleModelMenu(false);
+      renderModels();
+    };
+    els.modelMenu.appendChild(item);
+  });
+}
+
+function toggleModelMenu(open) {
+  els.modelMenu.classList.toggle("open", open);
+  els.modelBtn.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+function keyDate(value) {
+  if (!value) return "jamais utilisée";
+  var d = new Date(String(value).replace(" ", "T") + "Z");
+  return isNaN(d) ? "" : "utilisée le " + d.toLocaleDateString("fr-FR");
+}
+
+async function loadKeys() {
+  var res = await fetch("/api/keys", { headers: auth() });
+  var data = await res.json();
+  els.keyList.innerHTML = "";
+  (data.keys || []).forEach(function (k) {
+    var row = document.createElement("div");
+    row.className = "keyitem";
+    row.innerHTML = "<div><b></b><span></span><small></small></div>";
+    row.querySelector("b").textContent = k.name;
+    row.querySelector("span").textContent = k.hint;
+    row.querySelector("small").textContent = keyDate(k.lastUsedAt);
+    var del = document.createElement("button");
+    del.innerHTML = ICONS.trash;
+    del.setAttribute("aria-label", "Supprimer la clé");
+    del.onclick = async function () {
+      if (!confirm("Supprimer la clé « " + k.name + " » ? Les applications qui l’utilisent cesseront de fonctionner.")) return;
+      await fetch("/api/keys/" + k.id, { method: "DELETE", headers: auth() });
+      loadKeys();
+    };
+    row.appendChild(del);
+    els.keyList.appendChild(row);
+  });
+  if (!els.keyList.children.length) els.keyList.innerHTML = '<p class="muted">Aucune clé pour le moment.</p>';
+}
+
+function openKeys() {
+  els.newKeyBox.style.display = "none";
+  els.keyDoc.textContent = "curl " + location.origin + "/v1/chat/completions \\\n  -H \"Authorization: Bearer VOTRE_CLE\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\":\"" + state.model + "\",\"messages\":[{\"role\":\"user\",\"content\":\"Bonjour !\"}]}'";
+  els.keysModal.classList.add("on");
+  toggleSidebar(false);
+  loadKeys();
+}
+
+async function createKey(e) {
+  e.preventDefault();
+  var res = await fetch("/api/keys", { method: "POST", headers: jsonAuth(), body: JSON.stringify({ name: els.keyName.value }) });
+  var data = await res.json();
+  if (!res.ok) { alert((data.error && data.error.message) || "Impossible de créer la clé."); return; }
+  els.keyName.value = "";
+  els.newKeyValue.textContent = data.key;
+  els.newKeyBox.style.display = "block";
+  loadKeys();
 }
 
 function toggleMic() {
@@ -392,6 +478,19 @@ els.suggest.onclick = function (e) {
   if (!btn) return;
   els.textInput.value = btn.dataset.prompt;
   sendMessage();
+};
+els.modelBtn.onclick = function (e) { e.stopPropagation(); toggleModelMenu(!els.modelMenu.classList.contains("open")); };
+document.addEventListener("click", function (e) { if (!e.target.closest(".model-wrap")) toggleModelMenu(false); });
+els.keysBtn.onclick = openKeys;
+els.closeKeys.onclick = function () { els.keysModal.classList.remove("on"); };
+els.keysModal.onclick = function (e) { if (e.target === els.keysModal) els.keysModal.classList.remove("on"); };
+els.keyForm.onsubmit = createKey;
+els.copyKey.onclick = function () {
+  navigator.clipboard.writeText(els.newKeyValue.textContent).then(function () {
+    var label = els.copyKey.querySelector("em");
+    label.textContent = "Copié";
+    setTimeout(function () { label.textContent = "Copier"; }, 1500);
+  });
 };
 els.logoutBtn.onclick = function () { localStorage.removeItem("sonicgpt_jwt"); window.location.reload(); };
 els.closeLightbox.onclick = function () { els.lightbox.style.display = "none"; };
