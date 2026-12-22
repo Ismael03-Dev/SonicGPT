@@ -12,6 +12,7 @@ const conversationsRoutes = require("./routes/conversations");
 const mediaRoutes = require("./routes/media");
 const diagnosticsRoutes = require("./routes/diagnostics");
 const userAuthRoutes = require("./routes/userAuth");
+const apiKeysRoutes = require("./routes/apiKeys");
 const { renderChatPage } = require("./routes/webChat");
 
 const app = express();
@@ -57,6 +58,7 @@ app.get("/api/me", async (req, res) => {
 });
 
 app.use("/api/auth", userAuthRoutes);
+app.use("/api/keys", apiKeysRoutes);
 
 app.use("/v1", auth, completionsRoutes);
 app.use("/v1", auth, conversationsRoutes);
