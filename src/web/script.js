@@ -1,0 +1,409 @@
+module.exports = String.raw`
+var $ = function (id) { return document.getElementById(id); };
+var ids = ["loginScreen","app","overlay","sidebar","newChatBtn","topNewBtn","menuBtn","convList","userAvatar","userName","logoutBtn","panel","scroll","heroTitle","messages","suggest","preview","previewImg","removeImg","textInput","fileInput","attachBtn","micBtn","sendBtn","lightbox","lightboxImg","downloadBtn","closeLightbox"];
+var els = {};
+ids.forEach(function (id) { els[id] = $(id); });
+var state = { token: null, user: null, conversationId: null, pendingImage: null, recorder: null, recording: false, chunks: [], busy: false };
+var TICK = String.fromCharCode(96);
+var FENCE = new RegExp(TICK + TICK + TICK + "([\\s\\S]*?)" + TICK + TICK + TICK, "g");
+var INLINE = new RegExp(TICK + "([^" + TICK + "\\n]+)" + TICK, "g");
+
+function auth() { return { "Authorization": "Bearer " + state.token }; }
+function jsonAuth() { return { "Content-Type": "application/json", "Authorization": "Bearer " + state.token }; }
+function escapeHtml(str) { var d = document.createElement("div"); d.textContent = str; return d.innerHTML; }
+
+function renderMarkdown(text) {
+  var blocks = [];
+  var src = String(text || "").replace(/^\[Image (modifiée|générée) et envoyée[^\]]*\]\s*$/gm, "");
+  var html = escapeHtml(src).replace(FENCE, function (m, code) {
+    var lang = (code.match(/^(\w*)\n/) || [])[1] || "code";
+    blocks.push('<div class="code"><div class="code-head"><span>' + lang + '</span><button class="copy" data-copy="code">' + ICONS.copy + "<em>Copier</em></button></div><pre><code>" + code.replace(/^\w*\n/, "").trim() + "</code></pre></div>");
+    return "\u0000" + (blocks.length - 1) + "\u0000";
+  });
+  html = html.replace(INLINE, "<code>$1</code>").replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  html = html.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+  html = html.replace(/^#{1,3}\s+(.+)$/gm, "<strong>$1</strong>").replace(/^\s*[-*]\s+(.+)$/gm, "• $1").replace(/^&gt;\s?(.+)$/gm, "<blockquote>$1</blockquote>");
+  html = html.trim().split(/\n\n+/).map(function (p) {
+    return /^(\u0000\d+\u0000|<blockquote>)/.test(p) ? p : "<p>" + p.replace(/\n/g, "<br>") + "</p>";
+  }).join("");
+  return html.replace(/\u0000(\d+)\u0000/g, function (m, i) { return blocks[+i]; });
+}
+
+function renderMath(el) {
+  if (!window.renderMathInElement) return;
+  try { renderMathInElement(el, { delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }], throwOnError: false }); } catch (e) {}
+}
+
+function setEmpty(empty) { els.panel.classList.toggle("empty", empty); }
+function scrollBottom() { els.scroll.scrollTop = els.scroll.scrollHeight; }
+
+function attachActions(row, raw) {
+  row.dataset.raw = raw;
+  var actions = document.createElement("div");
+  actions.className = "actions";
+  actions.innerHTML = '<button class="copy" data-copy="msg">' + ICONS.copy + "<em>Copier</em></button>";
+  row.appendChild(actions);
+}
+
+function addRow(role, html, raw) {
+  setEmpty(false);
+  var row = document.createElement("div");
+  row.className = "row " + role;
+  var bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.innerHTML = html;
+  row.appendChild(bubble);
+  if (role === "bot" && raw) attachActions(row, raw);
+  els.messages.appendChild(row);
+  scrollBottom();
+  return bubble;
+}
+
+function addStatus(text) {
+  setEmpty(false);
+  var el = document.createElement("div");
+  el.className = "status";
+  el.innerHTML = '<span class="dots"><i></i><i></i><i></i></span><span>' + text + "</span>";
+  els.messages.appendChild(el);
+  scrollBottom();
+  return el;
+}
+
+function addImages(bubble, sources) {
+  sources.forEach(function (src) {
+    var img = document.createElement("img");
+    img.onload = scrollBottom;
+    img.onclick = function () { openLightbox(img.src); };
+    img.src = src;
+    bubble.appendChild(img);
+  });
+}
+
+function extractImages(data) {
+  var sources = [];
+  if (Array.isArray(data.media)) sources = sources.concat(data.media);
+  if (Array.isArray(data.images)) sources = sources.concat(data.images);
+  if (data.image) sources.push(data.image);
+  if (data.imageUrl) sources.push(data.imageUrl);
+  var out = [];
+  sources.forEach(function (m) {
+    if (typeof m === "string") { out.push(/^(http|data:)/.test(m) ? m : "data:image/png;base64," + m); return; }
+    var mime = m.mimeType || m.mime_type || "image/png";
+    if (mime.indexOf("image") !== 0) return;
+    var url = m.url || m.imageUrl || m.src;
+    var b64 = m.base64 || m.b64_json || m.data;
+    if (url) out.push(url);
+    else if (b64) out.push(b64.indexOf("data:") === 0 ? b64 : "data:" + mime + ";base64," + b64);
+  });
+  return out;
+}
+
+function openLightbox(src) {
+  els.lightboxImg.src = src;
+  els.downloadBtn.href = src;
+  els.downloadBtn.download = "sonicgpt_" + Date.now() + ".jpg";
+  els.lightbox.style.display = "flex";
+}
+
+function toggleSidebar(open) {
+  els.sidebar.classList.toggle("open", open);
+  els.overlay.classList.toggle("on", open);
+}
+
+function newChat() {
+  state.conversationId = null;
+  els.messages.innerHTML = "";
+  setEmpty(true);
+  toggleSidebar(false);
+  loadConversations();
+  els.textInput.focus();
+}
+
+function initAuth() {
+  var params = new URLSearchParams(window.location.search);
+  var urlToken = params.get("token");
+  if (urlToken) { localStorage.setItem("sonicgpt_jwt", urlToken); window.history.replaceState({}, document.title, "/"); }
+  state.token = localStorage.getItem("sonicgpt_jwt");
+  if (!state.token) return showLogin();
+  fetch("/api/me", { headers: auth() })
+    .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+    .then(function (user) { state.user = user; showApp(); })
+    .catch(function () { localStorage.removeItem("sonicgpt_jwt"); showLogin(); });
+}
+
+function showLogin() { els.loginScreen.style.display = "flex"; els.app.style.display = "none"; }
+
+function showApp() {
+  var name = state.user.name || state.user.email || "";
+  els.loginScreen.style.display = "none";
+  els.app.style.display = "flex";
+  var first = name.split(" ")[0];
+  var hour = new Date().getHours();
+  var hello = hour >= 18 || hour < 5 ? "Bonsoir" : "Bonjour";
+  els.userName.textContent = name;
+  if (state.user.avatarUrl) els.userAvatar.src = state.user.avatarUrl;
+  els.heroTitle.textContent = first ? hello + " " + first + ", par quoi on commence ?" : hello + ", que veux-tu créer ?";
+  loadConversations();
+}
+
+function groupLabel(value) {
+  var d = new Date(/[TZ]/.test(value) ? value : String(value).replace(" ", "T") + "Z");
+  if (isNaN(d)) return "Récent";
+  var day = function (x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()); };
+  var n = Math.round((day(new Date()) - day(d)) / 86400000);
+  return n <= 0 ? "Aujourd’hui" : n === 1 ? "Hier" : n <= 7 ? "7 derniers jours" : "Plus ancien";
+}
+
+async function loadConversations() {
+  try {
+    var res = await fetch("/v1/conversations", { headers: auth() });
+    var data = await res.json();
+    els.convList.innerHTML = "";
+    var lastGroup = "";
+    (data.conversations || []).forEach(function (c) {
+      var group = groupLabel(c.updated_at || c.updatedAt || c.created_at || "");
+      if (group !== lastGroup) {
+        lastGroup = group;
+        var label = document.createElement("div");
+        label.className = "group-label";
+        label.textContent = group;
+        els.convList.appendChild(label);
+      }
+      var item = document.createElement("div");
+      item.className = "conv" + (c.id === state.conversationId ? " active" : "");
+      var title = document.createElement("span");
+      title.textContent = c.title || "Conversation";
+      var del = document.createElement("button");
+      del.innerHTML = ICONS.trash;
+      del.setAttribute("aria-label", "Supprimer");
+      del.onclick = function (e) { e.stopPropagation(); deleteConversation(c.id); };
+      item.appendChild(title);
+      item.appendChild(del);
+      item.onclick = function () { loadChat(c.id); };
+      els.convList.appendChild(item);
+    });
+  } catch (e) { console.error(e); }
+}
+
+async function deleteConversation(id) {
+  if (!confirm("Supprimer cette conversation ?")) return;
+  await fetch("/v1/conversations/" + id, { method: "DELETE", headers: auth() });
+  if (state.conversationId === id) newChat(); else loadConversations();
+}
+
+async function loadChat(id) {
+  state.conversationId = id;
+  els.messages.innerHTML = "";
+  toggleSidebar(false);
+  var res = await fetch("/v1/conversations/" + id, { headers: auth() });
+  var data = await res.json();
+  var list = data.messages || [];
+  setEmpty(list.length === 0);
+  list.forEach(function (m) {
+    var html = renderMarkdown(m.content);
+    var bubble = addRow(m.role === "user" ? "user" : "bot", html, m.role === "user" ? "" : String(m.content || "").replace(/^\[Image (modifiée|générée) et envoyée[^\]]*\]\s*$/gm, "").trim());
+    renderMath(bubble);
+  });
+  loadConversations();
+  scrollBottom();
+}
+
+function setPendingImage(image) {
+  state.pendingImage = image;
+  els.preview.classList.toggle("on", !!image);
+  if (image) els.previewImg.src = "data:" + image.mimeType + ";base64," + image.base64;
+}
+
+function autoGrow() {
+  els.textInput.style.height = "auto";
+  els.textInput.style.height = Math.min(els.textInput.scrollHeight, 180) + "px";
+}
+
+function sendMessage() {
+  var text = els.textInput.value.trim();
+  if (state.busy || (!text && !state.pendingImage)) return;
+  var img = state.pendingImage;
+  var content = text || "Regarde cette image.";
+  setPendingImage(null);
+  els.textInput.value = "";
+  autoGrow();
+  var userBubble = addRow("user", renderMarkdown(content));
+  if (img) addImages(userBubble, ["data:" + img.mimeType + ";base64," + img.base64]);
+  request(content, img);
+}
+
+var TOOL_STATUS = { web_search: "Recherche sur le web…", web_fetch: "Lecture de la page…", generate_image: "Création de l’image…", edit_image: "Retouche de l’image…", generate_voice: "Enregistrement de la voix…" };
+
+async function readEvents(res, onEvent) {
+  var reader = res.body.getReader();
+  var decoder = new TextDecoder();
+  var buffer = "";
+  var handle = function (part) {
+    var line = part.trim();
+    if (line.indexOf("data:") !== 0) return;
+    var event;
+    try { event = JSON.parse(line.slice(5).trim()); } catch (e) { return; }
+    onEvent(event);
+  };
+  while (true) {
+    var chunk = await reader.read();
+    if (chunk.done) break;
+    buffer += decoder.decode(chunk.value, { stream: true });
+    var parts = buffer.split(/\r?\n\r?\n/);
+    buffer = parts.pop();
+    parts.forEach(handle);
+  }
+  handle(buffer + decoder.decode());
+}
+
+async function request(text, img) {
+  state.busy = true;
+  els.sendBtn.disabled = true;
+  var status = addStatus("SonicGPT réfléchit...");
+  var isNew = !state.conversationId;
+  var bubble = null, txt = null, mediaBox = null;
+  var full = "", stepStart = 0, queued = false;
+
+  var ensureBubble = function () {
+    if (bubble) return;
+    status.remove();
+    bubble = addRow("bot", '<div class="txt"></div><div class="media"></div>');
+    txt = bubble.querySelector(".txt");
+    mediaBox = bubble.querySelector(".media");
+    bubble.classList.add("streaming");
+  };
+  var paint = function () {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(function () {
+      queued = false;
+      if (txt) { txt.innerHTML = renderMarkdown(full); scrollBottom(); }
+    });
+  };
+  var onEvent = function (ev) {
+    if (ev.type === "delta") { ensureBubble(); full += ev.delta; paint(); }
+    else if (ev.type === "reset") { full = full.slice(0, stepStart); paint(); }
+    else if (ev.type === "tool_call") {
+      stepStart = full.length;
+      if (!bubble && status.lastChild) status.lastChild.textContent = TOOL_STATUS[ev.tool] || "Je m’en occupe…";
+    } else if (ev.type === "media") {
+      ensureBubble();
+      if (ev.mediaType === "audio") {
+        var audio = document.createElement("audio");
+        audio.controls = true;
+        audio.src = "data:" + (ev.mimeType || "audio/mpeg") + ";base64," + ev.base64;
+        mediaBox.appendChild(audio);
+      } else addImages(mediaBox, extractImages({ media: [ev] }));
+    } else if (ev.type === "error") throw new Error(ev.error || "Une erreur est survenue.");
+  };
+
+  try {
+    if (isNew) {
+      var created = await fetch("/v1/conversations", { method: "POST", headers: jsonAuth(), body: JSON.stringify({ model: "sonicgpt-1", ownerId: state.user.userId }) });
+      state.conversationId = (await created.json()).id;
+    }
+    var payload = { content: text, stream: true, callerId: state.user.userId, webAccess: true, source: "web" };
+    if (img) { payload.imageBase64 = img.base64; payload.imageMimeType = img.mimeType; }
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 150000);
+    var res = await fetch("/public/v1/conversations/" + state.conversationId + "/messages", { method: "POST", headers: jsonAuth(), body: JSON.stringify(payload), signal: ctrl.signal });
+    if (!res.ok || !res.body) throw new Error("Une erreur est survenue côté serveur.");
+    await readEvents(res, onEvent);
+    clearTimeout(timer);
+    if (!bubble) { ensureBubble(); full = "Je n’ai rien à répondre pour le moment."; }
+    bubble.classList.remove("streaming");
+    txt.innerHTML = renderMarkdown(full);
+    renderMath(txt);
+    attachActions(bubble.parentNode, full);
+    scrollBottom();
+    if (isNew) loadConversations();
+  } catch (e) {
+    if (status.parentNode) status.remove();
+    if (bubble) bubble.classList.remove("streaming");
+    var errBubble = addRow("bot error", escapeHtml(e.name === "AbortError" ? "Le délai a été dépassé." : e.message));
+    var retry = document.createElement("button");
+    retry.className = "retry";
+    retry.innerHTML = ICONS.retry + "<em>Réessayer</em>";
+    retry.onclick = function () { errBubble.parentNode.remove(); request(text, img); };
+    errBubble.parentNode.appendChild(retry);
+  } finally {
+    state.busy = false;
+    els.sendBtn.disabled = false;
+    els.textInput.focus();
+  }
+}
+
+function toggleMic() {
+  if (state.recording) { state.recorder.stop(); return; }
+  navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+    state.recorder = new MediaRecorder(stream);
+    state.chunks = [];
+    state.recorder.ondataavailable = function (e) { if (e.data.size > 0) state.chunks.push(e.data); };
+    state.recorder.onstop = function () {
+      state.recording = false;
+      els.micBtn.classList.remove("rec");
+      els.micBtn.innerHTML = ICONS.mic;
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      var reader = new FileReader();
+      reader.onloadend = function () { sendAudio(reader.result.split(",")[1]); };
+      reader.readAsDataURL(new Blob(state.chunks, { type: "audio/webm" }));
+    };
+    state.recorder.start();
+    state.recording = true;
+    els.micBtn.classList.add("rec");
+    els.micBtn.innerHTML = ICONS.stop;
+  }).catch(function () { addRow("bot error", "Micro inaccessible."); });
+}
+
+async function sendAudio(base64) {
+  var status = addStatus("Transcription...");
+  try {
+    var res = await fetch("/public/v1/audio/transcriptions", { method: "POST", headers: jsonAuth(), body: JSON.stringify({ audioBase64: base64 }) });
+    var data = await res.json();
+    status.remove();
+    els.textInput.value = data.text || "";
+    sendMessage();
+  } catch (e) { status.remove(); addRow("bot error", "Erreur de transcription."); }
+}
+
+els.newChatBtn.onclick = newChat;
+els.topNewBtn.onclick = newChat;
+els.menuBtn.onclick = function () { toggleSidebar(true); };
+els.overlay.onclick = function () { toggleSidebar(false); };
+els.sendBtn.onclick = sendMessage;
+els.micBtn.onclick = toggleMic;
+els.attachBtn.onclick = function () { els.fileInput.click(); };
+els.removeImg.onclick = function () { setPendingImage(null); };
+els.textInput.oninput = autoGrow;
+els.textInput.onkeydown = function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } };
+els.messages.onclick = function (e) {
+  var btn = e.target.closest(".copy");
+  if (!btn) return;
+  var text = btn.dataset.copy === "code" ? btn.closest(".code").querySelector("code").textContent : btn.closest(".row").dataset.raw;
+  navigator.clipboard.writeText(text || "").then(function () {
+    var label = btn.querySelector("em");
+    label.textContent = "Copié";
+    setTimeout(function () { label.textContent = "Copier"; }, 1500);
+  });
+};
+els.suggest.onclick = function (e) {
+  var btn = e.target.closest("button");
+  if (!btn) return;
+  els.textInput.value = btn.dataset.prompt;
+  sendMessage();
+};
+els.logoutBtn.onclick = function () { localStorage.removeItem("sonicgpt_jwt"); window.location.reload(); };
+els.closeLightbox.onclick = function () { els.lightbox.style.display = "none"; };
+els.lightbox.onclick = function (e) { if (e.target === els.lightbox) els.lightbox.style.display = "none"; };
+els.fileInput.onchange = function () {
+  var file = els.fileInput.files[0];
+  if (!file) return;
+  var reader = new FileReader();
+  reader.onloadend = function () { setPendingImage({ base64: reader.result.split(",")[1], mimeType: file.type }); };
+  reader.readAsDataURL(file);
+  els.fileInput.value = "";
+};
+
+initAuth();
+`;
