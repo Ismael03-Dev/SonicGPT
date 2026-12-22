@@ -15,7 +15,8 @@ router.get("/models", (req, res) => {
             id,
             object: "model",
             owned_by: "sonicgpt",
-            description: m.description
+            description: m.description,
+            label: m.label
         }))
     });
 });
@@ -26,8 +27,8 @@ router.post("/chat/completions", async (req, res) => {
             model = DEFAULT_MODEL,
             messages,
             stream = false,
-            temperature = 0.7,
-            max_tokens = 1024,
+            temperature: tempIn,
+            max_tokens: maxIn,
             conversation_id,
             webAccess = true,
             callerId
@@ -40,7 +41,11 @@ router.post("/chat/completions", async (req, res) => {
         }
 
         const modelConfig = resolveModel(model);
-        const fullMessages = [{ role: "system", content: buildSystemPrompt(callerId) }, ...messages];
+        const temperature = tempIn ?? modelConfig.temperature;
+        const max_tokens = maxIn ?? modelConfig.maxTokens;
+        const reasoningEffort = modelConfig.reasoning || "medium";
+        const caller = req.user ? req.user.userId : callerId;
+        const fullMessages = [{ role: "system", content: buildSystemPrompt(caller, null, "api", modelConfig) }, ...messages];
         const completionId = `chatcmpl-${crypto.randomUUID()}`;
         const created = Math.floor(Date.now() / 1000);
 
@@ -48,6 +53,8 @@ router.post("/chat/completions", async (req, res) => {
             if (!conversation_id) return;
             try {
                 await ensureSchema();
+                const owned = await db.execute({ sql: "SELECT owner_id FROM conversations WHERE id = ?", args: [conversation_id] });
+                if (!owned.rows[0] || (req.user && owned.rows[0].owner_id !== req.user.userId)) return;
                 const lastUserMsg = [...messages].reverse().find(m => m.role === "user");
                 if (lastUserMsg) {
                     await db.execute({
@@ -92,7 +99,8 @@ router.post("/chat/completions", async (req, res) => {
                     messages: fullMessages,
                     tools: webAccess ? TOOLS : undefined,
                     temperature,
-                    maxTokens: max_tokens
+                    maxTokens: max_tokens,
+                    reasoningEffort
                 });
 
                 await simulateStream(content, (chunk) => sendChunk({ content: chunk }));
@@ -116,6 +124,7 @@ router.post("/chat/completions", async (req, res) => {
             tools: webAccess ? TOOLS : undefined,
             temperature,
             maxTokens: max_tokens,
+            reasoningEffort,
             onToolResult: ({ name, result }) => {
                 if ((name === "generate_image" || name === "generate_voice") && result && result.url) {
                     mediaResults.push({ tool: name, mediaType: result.type, url: result.url });
