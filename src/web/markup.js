@@ -18,7 +18,7 @@ module.exports = `
     <img src="https://upload.wikimedia.org/wikipedia/commons/5/53/Google_%22G%22_Logo.svg" alt="">
     Continuer avec Google
   </a>
-  <small class="legal">Connexion sécurisée via Google</small>
+  <small class="legal">Connexion sécurisée via Google · <a href="/legal/privacy">Confidentialité</a> · <a href="/legal/terms">Conditions</a></small>
 </div>
 
 <div id="app" class="app" style="display:none">
@@ -27,6 +27,8 @@ module.exports = `
     <div class="side-top"><img src="${LOGO}" alt=""><b>SonicGPT</b></div>
     <button id="newChatBtn" class="new-chat">${I.plus}Nouvelle conversation</button>
     <div id="convList" class="conv-list"></div>
+    <div id="usage" class="usage" style="display:none"><span id="usageText"></span><div class="bar"><i id="usageBar"></i></div></div>
+    <button id="settingsBtn" class="side-link">${I.sliders}Paramètres</button>
     <button id="keysBtn" class="side-link">${I.key}Clés API</button>
     <div class="profile">
       <img id="userAvatar" alt="">
@@ -68,6 +70,19 @@ module.exports = `
       <p class="foot">SonicGPT peut se tromper. Vérifie les informations importantes.</p>
     </div>
   </main>
+</div>
+
+<div id="settingsModal" class="modal" role="dialog" aria-label="Paramètres">
+  <div class="modal-card">
+    <div class="modal-head"><h3>Paramètres</h3><button id="closeSettings" class="round" aria-label="Fermer">${I.x}</button></div>
+    <h4 class="sec">Mémoire</h4>
+    <label class="switch"><input type="checkbox" id="memToggle"><span>SonicGPT retient des informations utiles sur moi</span></label>
+    <div id="memList" class="keylist"></div>
+    <button id="memClear" class="ghost danger" style="display:none">Tout effacer</button>
+    <h4 class="sec">Mes données</h4>
+    <div class="btn-row"><button id="exportBtn" class="ghost">Exporter mes données</button><button id="deleteAccountBtn" class="ghost danger">Supprimer mon compte</button></div>
+    <p class="muted"><a href="/legal/privacy" target="_blank" rel="noopener">Confidentialité</a> · <a href="/legal/terms" target="_blank" rel="noopener">Conditions d’utilisation</a></p>
+  </div>
 </div>
 
 <div id="keysModal" class="modal" role="dialog" aria-label="Clés API">
