@@ -1,19 +1,10 @@
 const express = require("express");
-const jwt = require("jsonwebtoken");
+const requireJwt = require("../middleware/requireJwt");
 const { createKey, listKeys, deleteKey } = require("../services/keyStore");
 
 const router = express.Router();
 
-router.use((req, res, next) => {
-    const header = req.headers.authorization || "";
-    const token = header.startsWith("Bearer ") ? header.slice(7) : "";
-    try {
-        req.user = jwt.verify(token, process.env.JWT_SECRET);
-        next();
-    } catch (e) {
-        res.status(401).json({ error: { message: "Connexion requise." } });
-    }
-});
+router.use(requireJwt);
 
 router.get("/", async (req, res) => {
     try {
