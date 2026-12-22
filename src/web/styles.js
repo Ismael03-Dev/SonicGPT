@@ -146,4 +146,19 @@ button { font:inherit; color:inherit; cursor:pointer; }
 .keyitem button { border:0; background:transparent; color:var(--muted); padding:6px; border-radius:10px; }
 .keyitem button:hover { color:var(--danger); background:var(--soft); }
 .keydoc { margin:14px 0 0; background:var(--soft); border:1px solid var(--line); border-radius:14px; padding:12px; overflow-x:auto; font-size:12.5px; line-height:1.5; }
+.usage { padding:4px 12px 12px; font-size:12.5px; color:var(--muted); }
+.bar { height:5px; border-radius:99px; background:var(--line); margin-top:7px; overflow:hidden; }
+.bar i { display:block; height:100%; width:0; background:var(--accent); border-radius:99px; transition:width .3s; }
+.usage.warn .bar i { background:var(--danger); }
+.sec { margin:20px 0 8px; font-size:14px; }
+.switch { display:flex; align-items:center; gap:10px; font-size:14px; margin-bottom:10px; }
+.switch input { width:18px; height:18px; accent-color:var(--accent); }
+.btn-row { display:flex; gap:8px; flex-wrap:wrap; }
+.ghost { border:1px solid var(--line); background:transparent; border-radius:12px; padding:9px 14px; font-size:14px; margin-top:8px; }
+.ghost:hover { background:var(--soft); }
+.ghost.danger { color:var(--danger); }
+.muted a, .legal a { color:var(--accent); }
+.sources { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
+.sources a { font-size:12.5px; background:var(--soft); border:1px solid var(--line); color:var(--muted); padding:5px 11px; border-radius:999px; text-decoration:none; }
+.sources a:hover { color:var(--text); }
 `;
