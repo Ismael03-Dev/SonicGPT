@@ -109,7 +109,7 @@ function currentDateText() {
     return new Date().toLocaleString("fr-FR", { timeZone: "Africa/Abidjan", dateStyle: "full", timeStyle: "short" });
 }
 
-function buildSystemPrompt(callerId, callerName, source, modelConfig) {
+function buildSystemPrompt(callerId, callerName, source, modelConfig, facts) {
     const format = source === "web" ? WEB_FORMAT_PROMPT : source === "api" ? API_FORMAT_PROMPT : BOT_FORMAT_PROMPT;
     let prompt = BASE_SYSTEM_PROMPT + "\n\n" + format;
     if (modelConfig && modelConfig.style) prompt += "\n\n" + modelConfig.style;
@@ -130,6 +130,11 @@ function buildSystemPrompt(callerId, callerName, source, modelConfig) {
                   "Utilise son prénom naturellement, sans en abuser.";
     }
 
+    if (facts && facts.length) {
+        prompt += "\n\nCe que tu sais déjà sur cette personne (utilise-le naturellement quand c'est pertinent, sans le réciter, " +
+                  "et ne dis pas que tu l'as en mémoire sauf si on te le demande) :\n" + facts.map(f => "- " + f).join("\n");
+    }
+
     return prompt;
 }
 
@@ -137,4 +142,4 @@ function resolveModel(publicModelName) {
     return MODELS[publicModelName] || MODELS[DEFAULT_MODEL];
 }
 
-module.exports = { MODELS, DEFAULT_MODEL, buildSystemPrompt, resolveModel };
+module.exports = { MODELS, DEFAULT_MODEL, CREATOR_INFO, buildSystemPrompt, resolveModel };
