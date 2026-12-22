@@ -2,6 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const { db, ensureSchema } = require("../db");
 const { MODELS, DEFAULT_MODEL, buildSystemPrompt, resolveModel } = require("../config/models");
+const { consume, reject } = require("../services/quota");
 const { runToolLoop } = require("../services/agent");
 const { TOOLS } = require("../config/tools");
 const { simulateStream } = require("../utils/streamText");
@@ -39,6 +40,9 @@ router.post("/chat/completions", async (req, res) => {
                 error: { message: "Le champ 'messages' (array non vide) est requis.", type: "invalid_request_error" }
             });
         }
+
+        const quota = await consume(req, callerId);
+        if (!quota.allowed) return reject(res, quota);
 
         const modelConfig = resolveModel(model);
         const temperature = tempIn ?? modelConfig.temperature;
