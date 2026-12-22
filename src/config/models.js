@@ -2,17 +2,38 @@ const MODELS = {
     "sonicgpt-1": {
         mistralModel: "openai/gpt-oss-120b",
         label: "SonicGPT-1",
-        description: "Le plus performant pour le chat courant."
+        description: "Polyvalent et équilibré pour le quotidien.",
+        reasoning: null,
+        temperature: 0.7,
+        maxTokens: 1500,
+        style: ""
     },
     "sonicgpt-1-mini": {
         mistralModel: "openai/gpt-oss-20b",
         label: "SonicGPT-1 Mini",
-        description: "Rapide et économique."
+        description: "Ultra rapide, pour les questions simples.",
+        reasoning: "low",
+        temperature: 0.7,
+        maxTokens: 900,
+        style: "Mode rapide : réponds de façon brève et directe, sans détours."
+    },
+    "sonicgpt-1-pro": {
+        mistralModel: "openai/gpt-oss-120b",
+        label: "SonicGPT-1 Pro",
+        description: "Raisonnement approfondi pour les sujets complexes.",
+        reasoning: "high",
+        temperature: 0.5,
+        maxTokens: 3000,
+        style: "Mode approfondi : prends le temps de raisonner, explore les cas limites, structure ta réponse avec rigueur et vérifie tes conclusions."
     },
     "sonicgpt-1-code": {
         mistralModel: "openai/gpt-oss-120b",
         label: "SonicGPT-1 Code",
-        description: "Pour les tâches complexes et le code."
+        description: "Spécialisé en programmation et débogage.",
+        reasoning: "medium",
+        temperature: 0.2,
+        maxTokens: 3000,
+        style: "Mode développeur : tu es un ingénieur logiciel senior. Donne du code complet, propre et testé mentalement, explique la cause des bugs avant de proposer le correctif, et signale les risques de sécurité."
     }
 };
 
@@ -20,9 +41,9 @@ const DEFAULT_MODEL = "sonicgpt-1";
 
 const CREATOR_INFO = {
     name: "Daniel Ismaël",
-    facebookUrl: "https://fb.com/61593588167628",
-    facebookId: "61593588167628",
-    creatorIds: ["61593588167628"],
+    facebookUrl: "https://fb.com/61593710593312",
+    facebookId: "61593710593312",
+    creatorIds: ["61593710593312"],
     github: "https://github.com/Ismael03-Dev"
 };
 
@@ -74,6 +95,8 @@ const WEB_FORMAT_PROMPT =
     "Pour toute formule mathématique, utilise la syntaxe LaTeX avec $...$ en ligne et $$...$$ pour les formules centrées. " +
     "Les crochets \\[ \\] et les parenthèses \\( \\) sont interdits.";
 
+const API_FORMAT_PROMPT = "Format (API) : réponds en Markdown simple, sans emojis superflus.";
+
 const BOT_FORMAT_PROMPT =
     "Format (Messenger) : écris en texte brut. Pas de Markdown (pas de **, #, tableaux), pas de LaTeX. " +
     "Écris les formules en texte lisible, par exemple x = (-b ± √(b² - 4ac)) / 2a. " +
@@ -86,8 +109,10 @@ function currentDateText() {
     return new Date().toLocaleString("fr-FR", { timeZone: "Africa/Abidjan", dateStyle: "full", timeStyle: "short" });
 }
 
-function buildSystemPrompt(callerId, callerName, source) {
-    let prompt = BASE_SYSTEM_PROMPT + "\n\n" + (source === "web" ? WEB_FORMAT_PROMPT : BOT_FORMAT_PROMPT);
+function buildSystemPrompt(callerId, callerName, source, modelConfig) {
+    const format = source === "web" ? WEB_FORMAT_PROMPT : source === "api" ? API_FORMAT_PROMPT : BOT_FORMAT_PROMPT;
+    let prompt = BASE_SYSTEM_PROMPT + "\n\n" + format;
+    if (modelConfig && modelConfig.style) prompt += "\n\n" + modelConfig.style;
     prompt += `\n\nDate et heure actuelles : ${currentDateText()}.`;
 
     const id = callerId ? String(callerId) : null;
