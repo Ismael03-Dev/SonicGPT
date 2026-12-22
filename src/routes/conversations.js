@@ -146,7 +146,7 @@ router.delete("/conversations/:id", async (req, res) => {
 router.post("/conversations/:id/messages", async (req, res) => {
     await ensureSchema();
     try {
-        const { content, stream = true, temperature = 0.7, max_tokens = 1500, webAccess = true, callerId, callerName, imageUrl, imageBase64, imageMimeType, voiceInput = false, source = "bot" } = req.body || {};
+        const { content, stream = true, temperature: tempIn, max_tokens: maxIn, model: modelIn, webAccess = true, callerId, callerName, imageUrl, imageBase64, imageMimeType, voiceInput = false, source = "bot" } = req.body || {};
         const effectiveImageUrl = imageUrl || (imageBase64 ? `data:${imageMimeType || "image/jpeg"};base64,${imageBase64}` : null);
         if ((!content || typeof content !== "string") && !effectiveImageUrl) return res.status(400).json({ error: { message: "Le champ 'content' est requis." } });
 
@@ -156,6 +156,14 @@ router.post("/conversations/:id/messages", async (req, res) => {
 
         if (req.user && conversation.owner_id !== req.user.userId) {
             return res.status(403).json({ error: { message: "Accès refusé." } });
+        }
+
+        const chosenModel = modelIn && MODELS[modelIn] ? modelIn : conversation.model;
+        const modelConfig = resolveModel(chosenModel);
+        const temperature = tempIn ?? modelConfig.temperature;
+        const max_tokens = maxIn ?? modelConfig.maxTokens;
+        if (chosenModel !== conversation.model) {
+            await db.execute({ sql: "UPDATE conversations SET model = ? WHERE id = ?", args: [chosenModel, req.params.id] });
         }
 
         const IDLE_RESET_MS = IDLE_RESET_MINUTES * 60 * 1000;
@@ -179,16 +187,15 @@ router.post("/conversations/:id/messages", async (req, res) => {
         const isFirstMessage = Number(countResult.rows[0]?.total || 0) === 0;
 
         const userMessageContent = effectiveImageUrl ? [{ type: "text", text: content || "Décris cette image." }, { type: "image_url", image_url: { url: effectiveImageUrl } }] : content;
-        const fullMessages = [{ role: "system", content: buildSystemPrompt(callerId, callerName, source) }, ...history, { role: "user", content: userMessageContent }];
+        const fullMessages = [{ role: "system", content: buildSystemPrompt(req.user ? req.user.userId : callerId, req.user ? null : callerName, source, modelConfig) }, ...history, { role: "user", content: userMessageContent }];
         const storedUserContent = effectiveImageUrl ? `[Image] ${content || ""}`.trim() : content;
 
         await db.execute({ sql: "INSERT INTO messages (conversation_id, role, content) VALUES (?, 'user', ?)", args: [req.params.id, storedUserContent] });
 
-        const modelConfig = resolveModel(conversation.model);
         const activeModels = effectiveImageUrl ? VISION_MODELS : [modelConfig.mistralModel, ...FALLBACK_TEXT_MODELS.filter(m => m !== modelConfig.mistralModel)];
         const toolsForThisTurn = webAccess ? TOOLS : undefined;
 
-        const reasoningEffort = detectReasoningEffort(content);
+        const reasoningEffort = modelConfig.reasoning || detectReasoningEffort(content);
 
         const finalizeConversation = async (assistantContent, newLastImageBase64, newLastImageMimeType, newLastImageUrl) => {
             try {
