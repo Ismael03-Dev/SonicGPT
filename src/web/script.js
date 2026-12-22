@@ -1,6 +1,6 @@
 module.exports = String.raw`
 var $ = function (id) { return document.getElementById(id); };
-var ids = ["loginScreen","app","overlay","sidebar","newChatBtn","topNewBtn","menuBtn","convList","userAvatar","userName","logoutBtn","panel","scroll","heroTitle","messages","suggest","modelBtn","modelLabel","modelMenu","keysBtn","keysModal","closeKeys","newKeyBox","newKeyValue","copyKey","keyForm","keyName","keyList","keyDoc","preview","previewImg","removeImg","textInput","fileInput","attachBtn","micBtn","sendBtn","lightbox","lightboxImg","downloadBtn","closeLightbox"];
+var ids = ["loginScreen","app","overlay","sidebar","newChatBtn","topNewBtn","menuBtn","convList","userAvatar","userName","logoutBtn","panel","scroll","heroTitle","messages","suggest","settingsBtn","settingsModal","closeSettings","memToggle","memList","memClear","exportBtn","deleteAccountBtn","usage","usageText","usageBar","modelBtn","modelLabel","modelMenu","keysBtn","keysModal","closeKeys","newKeyBox","newKeyValue","copyKey","keyForm","keyName","keyList","keyDoc","preview","previewImg","removeImg","textInput","fileInput","attachBtn","micBtn","sendBtn","lightbox","lightboxImg","downloadBtn","closeLightbox"];
 var els = {};
 ids.forEach(function (id) { els[id] = $(id); });
 var state = { model: localStorage.getItem("sonicgpt_model") || "sonicgpt-1", models: [], token: null, user: null, conversationId: null, pendingImage: null, recorder: null, recording: false, chunks: [], busy: false };
@@ -146,6 +146,7 @@ function showApp() {
   els.heroTitle.textContent = first ? hello + " " + first + ", par quoi on commence ?" : hello + ", que veux-tu créer ?";
   loadConversations();
   loadModels();
+  loadUsage();
 }
 
 function groupLabel(value) {
@@ -296,6 +297,21 @@ async function request(text, img) {
         audio.src = "data:" + (ev.mimeType || "audio/mpeg") + ";base64," + ev.base64;
         mediaBox.appendChild(audio);
       } else addImages(mediaBox, extractImages({ media: [ev] }));
+    } else if (ev.type === "sources") {
+      ensureBubble();
+      var box = document.createElement("div");
+      box.className = "sources";
+      (ev.sources || []).forEach(function (src) {
+        if (!/^https?:\/\//.test(src.url)) return;
+        var link = document.createElement("a");
+        link.href = src.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.title = src.title || src.url;
+        link.textContent = hostOf(src.url);
+        box.appendChild(link);
+      });
+      bubble.appendChild(box);
     } else if (ev.type === "error") throw new Error(ev.error || "Une erreur est survenue.");
   };
 
@@ -309,7 +325,11 @@ async function request(text, img) {
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, 150000);
     var res = await fetch("/public/v1/conversations/" + state.conversationId + "/messages", { method: "POST", headers: jsonAuth(), body: JSON.stringify(payload), signal: ctrl.signal });
-    if (!res.ok || !res.body) throw new Error("Une erreur est survenue côté serveur.");
+    if (!res.ok || !res.body) {
+      var info = null;
+      try { info = await res.json(); } catch (e) {}
+      throw new Error((info && info.error && info.error.message) || "Une erreur est survenue côté serveur.");
+    }
     await readEvents(res, onEvent);
     clearTimeout(timer);
     if (!bubble) { ensureBubble(); full = "Je n’ai rien à répondre pour le moment."; }
@@ -332,7 +352,68 @@ async function request(text, img) {
     state.busy = false;
     els.sendBtn.disabled = false;
     els.textInput.focus();
+    loadUsage();
   }
+}
+
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch (e) { return url; }
+}
+
+async function loadMemories() {
+  var res = await fetch("/api/memories", { headers: auth() });
+  var data = await res.json();
+  var facts = data.facts || [];
+  els.memToggle.checked = !!data.enabled;
+  els.memList.innerHTML = "";
+  facts.forEach(function (f) {
+    var row = document.createElement("div");
+    row.className = "keyitem";
+    row.innerHTML = "<div><b></b></div>";
+    row.querySelector("b").textContent = f.fact;
+    var del = document.createElement("button");
+    del.innerHTML = ICONS.trash;
+    del.setAttribute("aria-label", "Oublier");
+    del.onclick = async function () { await fetch("/api/memories/" + f.id, { method: "DELETE", headers: auth() }); loadMemories(); };
+    row.appendChild(del);
+    els.memList.appendChild(row);
+  });
+  if (!facts.length) els.memList.innerHTML = '<p class="muted">Rien de retenu pour le moment.</p>';
+  els.memClear.style.display = facts.length ? "inline-block" : "none";
+}
+
+function openSettings() {
+  els.settingsModal.classList.add("on");
+  toggleSidebar(false);
+  loadMemories();
+}
+
+async function exportData() {
+  var res = await fetch("/api/account/export", { headers: auth() });
+  if (!res.ok) { alert("Export impossible pour le moment."); return; }
+  var link = document.createElement("a");
+  link.href = URL.createObjectURL(await res.blob());
+  link.download = "sonicgpt-donnees.json";
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+async function deleteAccount() {
+  if (!confirm("Supprimer définitivement ton compte et toutes tes données ? Cette action est irréversible.")) return;
+  var res = await fetch("/api/account", { method: "DELETE", headers: jsonAuth(), body: JSON.stringify({ confirm: true }) });
+  if (res.ok) { localStorage.removeItem("sonicgpt_jwt"); window.location.reload(); }
+  else alert("Impossible de supprimer le compte pour le moment.");
+}
+
+async function loadUsage() {
+  try {
+    var res = await fetch("/api/usage", { headers: auth() });
+    var u = await res.json();
+    els.usage.style.display = "block";
+    els.usageText.textContent = u.used + " / " + u.limit + " messages aujourd’hui" + (u.plan === "pro" ? " · Pro" : "");
+    els.usageBar.style.width = Math.min(100, Math.round(u.used / u.limit * 100)) + "%";
+    els.usage.classList.toggle("warn", u.used >= u.limit * 0.9);
+  } catch (e) {}
 }
 
 async function loadModels() {
@@ -481,6 +562,17 @@ els.suggest.onclick = function (e) {
 };
 els.modelBtn.onclick = function (e) { e.stopPropagation(); toggleModelMenu(!els.modelMenu.classList.contains("open")); };
 document.addEventListener("click", function (e) { if (!e.target.closest(".model-wrap")) toggleModelMenu(false); });
+els.settingsBtn.onclick = openSettings;
+els.closeSettings.onclick = function () { els.settingsModal.classList.remove("on"); };
+els.settingsModal.onclick = function (e) { if (e.target === els.settingsModal) els.settingsModal.classList.remove("on"); };
+els.memToggle.onchange = function () { fetch("/api/memories/settings", { method: "PUT", headers: jsonAuth(), body: JSON.stringify({ enabled: els.memToggle.checked }) }); };
+els.memClear.onclick = async function () {
+  if (!confirm("Effacer tout ce que SonicGPT a retenu sur toi ?")) return;
+  await fetch("/api/memories", { method: "DELETE", headers: auth() });
+  loadMemories();
+};
+els.exportBtn.onclick = exportData;
+els.deleteAccountBtn.onclick = deleteAccount;
 els.keysBtn.onclick = openKeys;
 els.closeKeys.onclick = function () { els.keysModal.classList.remove("on"); };
 els.keysModal.onclick = function (e) { if (e.target === els.keysModal) els.keysModal.classList.remove("on"); };
