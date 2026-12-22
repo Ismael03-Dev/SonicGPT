@@ -261,6 +261,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
             res.setHeader("Content-Type", "text/event-stream");
             res.setHeader("Cache-Control", "no-cache");
             res.setHeader("Connection", "keep-alive");
+            res.setHeader("X-Accel-Buffering", "no");
             res.flushHeaders();
 
             const send = payload => res.write(`data: ${JSON.stringify(payload)}\n\n`);
@@ -303,6 +304,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
                         const delta = choice.delta || {};
                         if (delta.content) {
                             stepText += delta.content;
+                            send({ type: "delta", delta: delta.content, done: false });
                         }
                         for (const piece of delta.tool_calls || []) {
                             const index = piece.index ?? 0;
@@ -326,14 +328,12 @@ router.post("/conversations/:id/messages", async (req, res) => {
                     if (!toolCalls.length && toolsForThisTurn && !producedMedia && !nudged && claimsImage(stepText)) {
                         nudged = true;
                         forceTool = true;
+                        send({ type: "reset", done: false });
                         messages.push({ role: "system", content: NUDGE });
                         continue;
                     }
 
-                    if (stepText) {
-                        fullText += stepText;
-                        send({ type: "delta", delta: stepText, done: false });
-                    }
+                    if (stepText) fullText += stepText;
                     if (!toolCalls.length) break;
 
                     messages.push({
