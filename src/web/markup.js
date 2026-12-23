@@ -75,6 +75,11 @@ module.exports = `
 <div id="settingsModal" class="modal" role="dialog" aria-label="Paramètres">
   <div class="modal-card">
     <div class="modal-head"><h3>Paramètres</h3><button id="closeSettings" class="round" aria-label="Fermer">${I.x}</button></div>
+    <h4 class="sec">Apparence</h4>
+    <div class="seg" data-pref="theme"><button data-v="system">Système</button><button data-v="light">Clair</button><button data-v="dark">Sombre</button></div>
+    <div class="seg" data-pref="size"><button data-v="normal">Texte normal</button><button data-v="large">Grand texte</button></div>
+    <h4 class="sec">Personnalisation</h4>
+    <textarea id="customInput" maxlength="600" placeholder="Ex : réponds de façon courte, tutoie-moi" aria-label="Instructions personnalisées"></textarea>
     <h4 class="sec">Mémoire</h4>
     <label class="switch"><input type="checkbox" id="memToggle"><span>SonicGPT retient des informations utiles sur moi</span></label>
     <div id="memList" class="keylist"></div>
