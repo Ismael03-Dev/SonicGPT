@@ -38,6 +38,56 @@ function renderMath(el) {
 function setEmpty(empty) { els.panel.classList.toggle("empty", empty); }
 function scrollBottom() { els.scroll.scrollTop = els.scroll.scrollHeight; }
 
+function getPref(key) { try { return localStorage.getItem("sonicgpt_" + key) || ""; } catch (e) { return ""; } }
+function setPref(key, value) { try { localStorage.setItem("sonicgpt_" + key, value); } catch (e) {} }
+function applyPrefs() {
+  var root = document.documentElement;
+  var values = { theme: getPref("theme") || "system", size: getPref("size") || "normal" };
+  root.dataset.theme = values.theme;
+  root.dataset.size = values.size;
+  document.querySelectorAll(".seg button").forEach(function (b) { b.classList.toggle("on", values[b.parentNode.dataset.pref] === b.dataset.v); });
+}
+document.querySelectorAll(".seg button").forEach(function (b) { b.onclick = function () { setPref(b.parentNode.dataset.pref, b.dataset.v); applyPrefs(); }; });
+document.getElementById("customInput").value = getPref("custom");
+document.getElementById("customInput").oninput = function () { setPref("custom", this.value); };
+applyPrefs();
+
+function makeLoader(tool) {
+  var edit = tool === "edit_image";
+  var box = document.createElement("div");
+  box.className = "gen";
+  box.innerHTML = "<b></b><i></i><em>0 %</em>";
+  var start = Date.now();
+  var tick = function () {
+    var percent = Math.round(96 * (1 - Math.exp(-(Date.now() - start) / (edit ? 16000 : 7000))));
+    box.querySelector("em").textContent = percent + " %";
+    box.querySelector("b").textContent = percent < 45 ? (edit ? "Analyse de l’image" : "Création d’une première ébauche") : (edit ? "Application des modifications" : "Création de l’image");
+  };
+  tick();
+  var timer = setInterval(tick, 300);
+  box.stop = function () { clearInterval(timer); box.remove(); };
+  return box;
+}
+
+function makeCards(sources) {
+  var list = document.createElement("div");
+  list.className = "cards";
+  sources.slice(0, 4).forEach(function (src) {
+    if (src.url.indexOf("http") !== 0) return;
+    var card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = "<img alt=''><div><a></a><a></a><p></p></div>";
+    card.querySelector("img").src = "https://www.google.com/s2/favicons?sz=64&domain=" + encodeURIComponent(hostOf(src.url));
+    var links = card.querySelectorAll("a");
+    links[0].textContent = src.title;
+    links[1].textContent = "Accéder à " + hostOf(src.url);
+    links.forEach(function (a) { a.href = src.url; a.target = "_blank"; a.rel = "noopener noreferrer"; });
+    card.querySelector("p").textContent = src.snippet || "";
+    list.appendChild(card);
+  });
+  return list;
+}
+
 function attachActions(row, raw) {
   row.dataset.raw = raw;
   var actions = document.createElement("div");
@@ -261,7 +311,11 @@ async function readEvents(res, onEvent) {
 
 async function request(text, img) {
   state.busy = true;
-  els.sendBtn.disabled = true;
+  var ctrl = new AbortController();
+  state.abort = ctrl;
+  els.sendBtn.innerHTML = ICONS.stop;
+  els.sendBtn.setAttribute("aria-label", "Arrêter la réponse");
+  var loader = null;
   var status = addStatus("SonicGPT réfléchit...");
   var isNew = !state.conversationId;
   var bubble = null, txt = null, mediaBox = null;
@@ -288,9 +342,17 @@ async function request(text, img) {
     else if (ev.type === "reset") { full = full.slice(0, stepStart); paint(); }
     else if (ev.type === "tool_call") {
       stepStart = full.length;
+      if (ev.tool === "generate_image" || ev.tool === "edit_image") {
+        ensureBubble();
+        if (loader) loader.stop();
+        loader = makeLoader(ev.tool);
+        mediaBox.appendChild(loader);
+        scrollBottom();
+      }
       if (!bubble && status.lastChild) status.lastChild.textContent = TOOL_STATUS[ev.tool] || "Je m’en occupe…";
     } else if (ev.type === "media") {
       ensureBubble();
+      if (loader && ev.mediaType !== "audio") { loader.stop(); loader = null; }
       if (ev.mediaType === "audio") {
         var audio = document.createElement("audio");
         audio.controls = true;
@@ -299,6 +361,7 @@ async function request(text, img) {
       } else addImages(mediaBox, extractImages({ media: [ev] }));
     } else if (ev.type === "sources") {
       ensureBubble();
+      if (ev.cards) { bubble.appendChild(makeCards(ev.sources || [])); scrollBottom(); return; }
       var box = document.createElement("div");
       box.className = "sources";
       (ev.sources || []).forEach(function (src) {
@@ -322,7 +385,7 @@ async function request(text, img) {
     }
     var payload = { content: text, model: state.model, stream: true, callerId: state.user.userId, webAccess: true, source: "web" };
     if (img) { payload.imageBase64 = img.base64; payload.imageMimeType = img.mimeType; }
-    var ctrl = new AbortController();
+    payload.instructions = getPref("custom");
     var timer = setTimeout(function () { ctrl.abort(); }, 150000);
     var res = await fetch("/public/v1/conversations/" + state.conversationId + "/messages", { method: "POST", headers: jsonAuth(), body: JSON.stringify(payload), signal: ctrl.signal });
     if (!res.ok || !res.body) {
@@ -342,15 +405,18 @@ async function request(text, img) {
   } catch (e) {
     if (status.parentNode) status.remove();
     if (bubble) bubble.classList.remove("streaming");
-    var errBubble = addRow("bot error", escapeHtml(e.name === "AbortError" ? "Le délai a été dépassé." : e.message));
+    var errBubble = addRow("bot error", escapeHtml(e.name === "AbortError" ? "Réponse interrompue." : e.message));
     var retry = document.createElement("button");
     retry.className = "retry";
     retry.innerHTML = ICONS.retry + "<em>Réessayer</em>";
-    retry.onclick = function () { errBubble.parentNode.remove(); request(text, img); };
+    retry.onclick = function () { if (state.busy) return; errBubble.parentNode.remove(); request(text, img); };
     errBubble.parentNode.appendChild(retry);
   } finally {
+    if (loader) loader.stop();
     state.busy = false;
-    els.sendBtn.disabled = false;
+    state.abort = null;
+    els.sendBtn.innerHTML = ICONS.up;
+    els.sendBtn.setAttribute("aria-label", "Envoyer");
     els.textInput.focus();
     loadUsage();
   }
@@ -538,7 +604,7 @@ els.newChatBtn.onclick = newChat;
 els.topNewBtn.onclick = newChat;
 els.menuBtn.onclick = function () { toggleSidebar(true); };
 els.overlay.onclick = function () { toggleSidebar(false); };
-els.sendBtn.onclick = sendMessage;
+els.sendBtn.onclick = function () { if (state.busy && state.abort) state.abort.abort(); else sendMessage(); };
 els.micBtn.onclick = toggleMic;
 els.attachBtn.onclick = function () { els.fileInput.click(); };
 els.removeImg.onclick = function () { setPendingImage(null); };
