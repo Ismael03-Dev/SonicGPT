@@ -1,8 +1,8 @@
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
 
-  const SECRET = process.env.COPILOT_SECRET || "ismael04-lag-developper";
-  if ((req.headers["authorization"] || "") !== `Bearer ${SECRET}`)
+  const SECRET = process.env.COPILOT_SECRET;
+  if (!SECRET || (req.headers["authorization"] || "") !== `Bearer ${SECRET}`)
     return res.status(403).json({ error: "Accès refusé" });
 
   try {
