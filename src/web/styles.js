@@ -1,6 +1,21 @@
 module.exports = `
 :root { --bg:#efeee9; --panel:#fff; --text:#1f1f1d; --muted:#77756d; --line:#e3e1d9; --soft:#f5f4ef; --user:#efede5; --accent:#2f6bff; --danger:#d9483b; --serif:Georgia,"Times New Roman",serif; }
-@media (prefers-color-scheme: dark) { :root { --bg:#1a1a18; --panel:#262624; --text:#f2f1ec; --muted:#a3a198; --line:#383731; --soft:#30302c; --user:#363530; } }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#1a1a18; --panel:#262624; --text:#f2f1ec; --muted:#a3a198; --line:#383731; --soft:#30302c; --user:#363530; } }
+:root[data-theme="light"] { color-scheme:light; }
+:root[data-theme="dark"] { color-scheme:dark; --bg:#1a1a18; --panel:#262624; --text:#f2f1ec; --muted:#a3a198; --line:#383731; --soft:#30302c; --user:#363530; }
+:root[data-size="large"] .bubble { font-size:18px; }
+.seg { display:flex; gap:6px; margin-bottom:8px; } .seg button { flex:1; padding:8px; border:1px solid var(--line); border-radius:10px; background:transparent; } .seg button.on { background:var(--text); color:var(--panel); }
+#customInput { width:100%; min-height:70px; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--soft); color:var(--text); font:inherit; }
+.cards { margin-top:14px; } .card { display:flex; gap:14px; padding:14px 0; border-bottom:1px solid var(--line); }
+.card img { width:56px; height:56px; padding:10px; border-radius:14px; background:#fff; border:1px solid var(--line); flex-shrink:0; }
+.card div { min-width:0; } .card a { display:block; color:var(--text); font-weight:600; text-decoration:underline dotted; text-underline-offset:4px; overflow-wrap:anywhere; }
+.card a + a { font-weight:400; margin-top:4px; } .card p { margin:4px 0 0; font-size:13px; color:var(--muted); }
+.gen { position:relative; width:min(300px,75vw); aspect-ratio:1; border-radius:20px; background:var(--soft); overflow:hidden; }
+.gen b { position:absolute; top:18px; left:20px; z-index:1; font-size:14px; }
+.gen i { position:absolute; inset:48px 20px 20px; background:radial-gradient(circle, var(--muted) 2.5px, transparent 3px) 0 0/18px 18px; -webkit-mask:radial-gradient(circle,#000 20%,transparent 65%) 0 0/200% 200%; mask:radial-gradient(circle,#000 20%,transparent 65%) 0 0/200% 200%; animation:drift 3s ease-in-out infinite alternate; }
+.gen em { position:absolute; right:14px; bottom:14px; font-style:normal; font-size:13px; padding:5px 12px; border-radius:999px; background:var(--panel); }
+@keyframes drift { from { -webkit-mask-position:0 0; mask-position:0 0; } to { -webkit-mask-position:100% 100%; mask-position:100% 100%; } }
+@media (prefers-reduced-motion: reduce) { .gen i { animation:none; } }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
 html, body { height:100%; margin:0; }
 body { font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); overflow:hidden; }
