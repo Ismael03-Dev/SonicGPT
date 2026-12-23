@@ -95,6 +95,8 @@ const WEB_FORMAT_PROMPT =
     "Pour toute formule mathématique, utilise la syntaxe LaTeX avec $...$ en ligne et $$...$$ pour les formules centrées. " +
     "Les crochets \\[ \\] et les parenthèses \\( \\) sont interdits.";
 
+const LINKS_PROMPT = "Si on te demande des liens ou des sites, appelle web_search (et web_fetch pour vérifier une page), privilégie les sources officielles et ne donne jamais une URL inventée. Les liens trouvés sont affichés automatiquement sous ta réponse : présente-les en quelques phrases sans recopier les URL.";
+
 const API_FORMAT_PROMPT = "Format (API) : réponds en Markdown simple, sans emojis superflus.";
 
 const BOT_FORMAT_PROMPT =
@@ -112,6 +114,7 @@ function currentDateText() {
 function buildSystemPrompt(callerId, callerName, source, modelConfig, facts) {
     const format = source === "web" ? WEB_FORMAT_PROMPT : source === "api" ? API_FORMAT_PROMPT : BOT_FORMAT_PROMPT;
     let prompt = BASE_SYSTEM_PROMPT + "\n\n" + format;
+    if (source !== "api") prompt += "\n\n" + LINKS_PROMPT;
     if (modelConfig && modelConfig.style) prompt += "\n\n" + modelConfig.style;
     prompt += `\n\nDate et heure actuelles : ${currentDateText()}.`;
 
