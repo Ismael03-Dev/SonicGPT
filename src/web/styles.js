@@ -10,12 +10,11 @@ module.exports = `
 .card img { width:56px; height:56px; padding:10px; border-radius:14px; background:#fff; border:1px solid var(--line); flex-shrink:0; }
 .card div { min-width:0; } .card a { display:block; color:var(--text); font-weight:600; text-decoration:underline dotted; text-underline-offset:4px; overflow-wrap:anywhere; }
 .card a + a { font-weight:400; margin-top:4px; } .card p { margin:4px 0 0; font-size:13px; color:var(--muted); }
-.gen { position:relative; width:min(300px,75vw); aspect-ratio:1; border-radius:20px; background:var(--soft); overflow:hidden; }
-.gen b { position:absolute; top:18px; left:20px; z-index:1; font-size:14px; }
-.gen i { position:absolute; inset:48px 20px 20px; background:radial-gradient(circle, var(--muted) 2.5px, transparent 3px) 0 0/18px 18px; -webkit-mask:radial-gradient(circle,#000 20%,transparent 65%) 0 0/200% 200%; mask:radial-gradient(circle,#000 20%,transparent 65%) 0 0/200% 200%; animation:drift 3s ease-in-out infinite alternate; }
-.gen em { position:absolute; right:14px; bottom:14px; font-style:normal; font-size:13px; padding:5px 12px; border-radius:999px; background:var(--panel); }
-@keyframes drift { from { -webkit-mask-position:0 0; mask-position:0 0; } to { -webkit-mask-position:100% 100%; mask-position:100% 100%; } }
-@media (prefers-reduced-motion: reduce) { .gen i { animation:none; } }
+.gen { width:min(280px,75vw); } .gen b { display:block; margin-bottom:10px; font-weight:400; color:var(--muted); }
+.gen div { position:relative; border-radius:20px; } .gen canvas { display:block; width:100%; height:auto; }
+.gen em { position:absolute; right:10px; bottom:14px; font-style:normal; font-size:13px; padding:5px 12px; border-radius:999px; background:var(--soft); border:1px solid var(--line); }
+.gen.late { position:relative; background:var(--soft); border-radius:20px; padding-top:46px; } .gen.late b { position:absolute; top:16px; left:20px; color:var(--text); font-weight:600; } .gen.late em { display:none; }
+.tablewrap { overflow-x:auto; margin:0 0 .8em; } .tablewrap table { border-collapse:collapse; } .tablewrap th, .tablewrap td { text-align:left; padding:8px 12px; border-bottom:1px solid var(--line); }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
 html, body { height:100%; margin:0; }
 body { font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); overflow:hidden; }
