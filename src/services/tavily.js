@@ -44,7 +44,8 @@ async function tavilyExtract(url) {
     const response = await fetch(`${TAVILY_API_URL}/extract`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ urls: [url] })
+        body: JSON.stringify({ urls: [url] }),
+        signal: AbortSignal.timeout(25000)
     });
 
     if (!response.ok) {
