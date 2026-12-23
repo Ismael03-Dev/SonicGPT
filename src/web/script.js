@@ -20,6 +20,14 @@ function renderMarkdown(text) {
     blocks.push('<div class="code"><div class="code-head"><span>' + lang + '</span><button class="copy" data-copy="code">' + ICONS.copy + "<em>Copier</em></button></div><pre><code>" + code.replace(/^\w*\n/, "").trim() + "</code></pre></div>");
     return "\u0000" + (blocks.length - 1) + "\u0000";
   });
+  html = html.replace(/(^[ \t]*[|].*[|][ \t]*$\n?)+/gm, function (block) {
+    var rows = block.trim().split("\n").filter(function (r) { return !/^[ \t|:-]+$/.test(r); });
+    blocks.push('<div class="tablewrap"><table>' + rows.map(function (r, i) {
+      var tag = i ? "td" : "th";
+      return "<tr>" + r.trim().slice(1, -1).split("|").map(function (c) { return "<" + tag + ">" + c.trim().replace(/[*][*](.+?)[*][*]/g, "<strong>$1</strong>") + "</" + tag + ">"; }).join("") + "</tr>";
+    }).join("") + "</table></div>");
+    return String.fromCharCode(10, 0) + (blocks.length - 1) + String.fromCharCode(0, 10, 10);
+  });
   html = html.replace(INLINE, "<code>$1</code>").replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
   html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   html = html.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
@@ -56,16 +64,38 @@ function makeLoader(tool) {
   var edit = tool === "edit_image";
   var box = document.createElement("div");
   box.className = "gen";
-  box.innerHTML = "<b></b><i></i><em>0 %</em>";
+  box.innerHTML = "<b></b><div><canvas width='600' height='760'></canvas><em></em></div>";
+  var ctx = box.querySelector("canvas").getContext("2d");
   var start = Date.now();
-  var tick = function () {
-    var percent = Math.round(96 * (1 - Math.exp(-(Date.now() - start) / (edit ? 16000 : 7000))));
+  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var frame = 0;
+  function draw() {
+    var t = (Date.now() - start) / 1000;
+    var percent = Math.round(96 * (1 - Math.exp(-t / (edit ? 16 : 7))));
+    var late = percent >= 50;
+    var move = still ? 0 : t;
+    box.classList.toggle("late", late);
     box.querySelector("em").textContent = percent + " %";
-    box.querySelector("b").textContent = percent < 45 ? (edit ? "Analyse de l’image" : "Création d’une première ébauche") : (edit ? "Application des modifications" : "Création de l’image");
-  };
-  tick();
-  var timer = setInterval(tick, 300);
-  box.stop = function () { clearInterval(timer); box.remove(); };
+    box.querySelector("b").textContent = late ? (edit ? "Application des modifications" : "Création de l’image") : (edit ? "Analyse de l’image" : "Création d’une première ébauche");
+    ctx.clearRect(0, 0, 600, 760);
+    ctx.fillStyle = late ? "#9a9a9a" : "#e0527a";
+    var gap = late ? 60 : 30;
+    var cx = 300 + Math.sin(move * 0.9) * 150;
+    var cy = 380 + Math.cos(move * 0.7) * 180;
+    for (var x = gap / 2; x < 600; x += gap) {
+      for (var y = gap / 2; y < 760; y += gap) {
+        var near = Math.max(0, 1 - Math.hypot(x - cx, y - cy) / 360);
+        var wave = 0.5 + 0.5 * Math.sin((x + y) / 90 - move * 3);
+        ctx.globalAlpha = late ? near : 0.15 + 0.85 * near * (0.4 + 0.6 * wave);
+        ctx.beginPath();
+        ctx.arc(x, y, late ? 1 + 6 * near : 3, 0, 6.3);
+        ctx.fill();
+      }
+    }
+    frame = requestAnimationFrame(draw);
+  }
+  draw();
+  box.stop = function () { cancelAnimationFrame(frame); box.remove(); };
   return box;
 }
 
@@ -609,7 +639,7 @@ els.micBtn.onclick = toggleMic;
 els.attachBtn.onclick = function () { els.fileInput.click(); };
 els.removeImg.onclick = function () { setPendingImage(null); };
 els.textInput.oninput = autoGrow;
-els.textInput.onkeydown = function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } };
+els.textInput.onkeydown = function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !window.matchMedia("(pointer: coarse)").matches) { e.preventDefault(); sendMessage(); } };
 els.messages.onclick = function (e) {
   var btn = e.target.closest(".copy");
   if (!btn) return;
