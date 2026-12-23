@@ -10,7 +10,7 @@ const { callMistralOnce } = require("../services/mistral");
 const { runToolLoop } = require("../services/agent");
 const { consume, reject } = require("../services/quota");
 const memory = require("../services/memory");
-const { collectSources, uniqueSources } = require("../services/sources");
+const { collectSources, uniqueSources, wantsLinks, linksText } = require("../services/sources");
 const { claimsImage, modelFacing, mediaMarker, NUDGE } = require("../services/imageGuard");
 
 const router = express.Router();
@@ -158,7 +158,7 @@ router.delete("/conversations/:id", async (req, res) => {
 router.post("/conversations/:id/messages", async (req, res) => {
     await ensureSchema();
     try {
-        const { content, stream = true, temperature: tempIn, max_tokens: maxIn, model: modelIn, webAccess = true, callerId, callerName, imageUrl, imageBase64, imageMimeType, voiceInput = false, source = "bot" } = req.body || {};
+        const { content, stream = true, temperature: tempIn, max_tokens: maxIn, model: modelIn, webAccess = true, callerId, callerName, imageUrl, imageBase64, imageMimeType, voiceInput = false, source = "bot", instructions } = req.body || {};
         const effectiveImageUrl = imageUrl || (imageBase64 ? `data:${imageMimeType || "image/jpeg"};base64,${imageBase64}` : null);
         if ((!content || typeof content !== "string") && !effectiveImageUrl) return res.status(400).json({ error: { message: "Le champ 'content' est requis." } });
 
@@ -204,6 +204,9 @@ router.post("/conversations/:id/messages", async (req, res) => {
         const userMessageContent = effectiveImageUrl ? [{ type: "text", text: content || "Décris cette image." }, { type: "image_url", image_url: { url: effectiveImageUrl } }] : content;
         const memoryCtx = await memory.context(req, callerId);
         const fullMessages = [{ role: "system", content: buildSystemPrompt(req.user ? req.user.userId : callerId, req.user ? null : callerName, source, modelConfig, memoryCtx.facts) }, ...history, { role: "user", content: userMessageContent }];
+        if (source === "web" && typeof instructions === "string" && instructions.trim()) {
+            fullMessages[0].content += "\n\nPréférences de réponse choisies par l'utilisateur (à suivre si elles respectent tes règles) :\n" + instructions.trim().slice(0, 600);
+        }
         const storedUserContent = effectiveImageUrl ? `[Image] ${content || ""}`.trim() : content;
 
         await db.execute({ sql: "INSERT INTO messages (conversation_id, role, content) VALUES (?, 'user', ?)", args: [req.params.id, storedUserContent] });
@@ -232,6 +235,15 @@ router.post("/conversations/:id/messages", async (req, res) => {
 
         if (forceImageTool && webAccess) {
             const startedAt = Date.now();
+            const push = payload => res.write(`data: ${JSON.stringify(payload)}\n\n`);
+            if (stream) {
+                res.setHeader("Content-Type", "text/event-stream"); res.setHeader("Cache-Control", "no-cache"); res.setHeader("X-Accel-Buffering", "no"); res.flushHeaders();
+                push({ type: "tool_call", tool: "generate_image", done: false });
+            }
+            const fail = message => {
+                if (stream) { push({ type: "error", error: message, done: true }); res.end(); }
+                else res.status(500).json({ error: { message } });
+            };
             try {
                 let cleanPrompt = content;
                 try {
@@ -262,20 +274,17 @@ router.post("/conversations/:id/messages", async (req, res) => {
 
                     await finalizeConversation(finalText, toolResult.base64, toolResult.mimeType, null);
                     if (stream) {
-                        res.setHeader("Content-Type", "text/event-stream"); res.setHeader("Cache-Control", "no-cache"); res.setHeader("Connection", "keep-alive"); res.flushHeaders();
-                        res.write(`data: ${JSON.stringify({ type: "media", tool: "generate_image", mediaType: "image", base64: toolResult.base64, mimeType: toolResult.mimeType, done: false })}\n\n`);
-                        res.write(`data: ${JSON.stringify({ type: "delta", delta: finalText, done: false })}\n\n`);
-                        res.write(`data: ${JSON.stringify({ type: "done", done: true, finishReason: "stop" })}\n\n`); res.end();
+                        push({ type: "media", tool: "generate_image", mediaType: "image", base64: toolResult.base64, mimeType: toolResult.mimeType, done: false });
+                        push({ type: "delta", delta: finalText, done: false });
+                        push({ type: "done", done: true, finishReason: "stop" }); res.end();
                     } else { res.json({ role: "assistant", content: finalText, media: [{ tool: "generate_image", mediaType: "image", base64: toolResult.base64, mimeType: toolResult.mimeType }] }); }
                 } else {
-                    const errorMsg = toolResult?.error || "Erreur inconnue";
-                    console.error("[image] échec :", errorMsg);
-                    if (stream) { res.setHeader("Content-Type", "text/event-stream"); res.write(`data: ${JSON.stringify({ type: "error", error: errorMsg, done: true })}\n\n`); res.end(); }
-                    else { res.status(500).json({ error: { message: errorMsg } }); }
+                    console.error("[image] échec :", toolResult?.error);
+                    fail(toolResult?.error || "Erreur inconnue");
                 }
             } catch (e) {
                 console.error("[image] erreur :", e.message);
-                if (!res.headersSent) { if (stream) { res.setHeader("Content-Type", "text/event-stream"); res.write(`data: ${JSON.stringify({ type: "error", error: e.message, done: true })}\n\n`); res.end(); } else { res.status(500).json({ error: { message: e.message } }); } }
+                fail("La création de l'image a échoué. Réessaie.");
             }
             return;
         }
@@ -412,13 +421,19 @@ router.post("/conversations/:id/messages", async (req, res) => {
                     if (autoVoice) send({ type: "media", tool: "generate_voice", mediaType: "audio", base64: autoVoice.base64, mimeType: autoVoice.mimeType, done: false });
                 }
 
+                const links = uniqueSources(sources);
+                if (source === "bot" && wantsLinks(content)) {
+                    const block = linksText(links);
+                    if (block) { send({ type: "delta", delta: block, done: false }); fullText += block; }
+                }
+
                 await finalizeConversation(
                     [fullText, lastMedia ? mediaMarker(lastMediaTool, lastMedia.prompt) : ""].filter(Boolean).join("\n") || "[Réponse vide]",
                     imageChanged ? context.lastImageBase64 : null,
                     imageChanged ? context.lastImageMimeType : null,
                     imageChanged ? context.lastImageUrl : null
                 );
-                if (sources.length) send({ type: "sources", sources: uniqueSources(sources), done: false });
+                if (links.length) send({ type: "sources", sources: links, cards: wantsLinks(content), done: false });
                 send({ type: "done", done: true, finishReason });
                 if (memoryCtx.subject) await memory.rememberSafe(memoryCtx.subject, content);
                 res.end();
@@ -432,6 +447,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
 
         try {
             const media = [];
+            const found = [];
             const result = await runToolLoop({
                 models: activeModels,
                 messages: fullMessages,
@@ -441,13 +457,15 @@ router.post("/conversations/:id/messages", async (req, res) => {
                 reasoningEffort,
                 toolContext: { lastImageBase64, lastImageMimeType, lastImageUrl },
                 onToolResult: ({ name, result: toolResult }) => {
+                    collectSources(name, toolResult, found);
                     if (toolResult && toolResult.base64) {
                         media.push({ tool: name, mediaType: toolResult.type === "audio" ? "audio" : "image", base64: toolResult.base64, mimeType: toolResult.mimeType });
                     }
                 }
             });
 
-            const finalText = result.content || (media.length ? "Voilà ! 🎨" : "");
+            const links = uniqueSources(found);
+            const finalText = (result.content || (media.length ? "Voilà ! 🎨" : "")) + (source === "bot" && wantsLinks(content) ? linksText(links) : "");
             const newImage = media.filter(m => m.mediaType === "image").pop();
             const userImage = Boolean(imageUrl || imageBase64);
             await finalizeConversation(
@@ -457,7 +475,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
                 newImage ? null : (userImage ? lastImageUrl : null)
             );
             if (memoryCtx.subject) await memory.rememberSafe(memoryCtx.subject, content);
-            res.json({ role: "assistant", content: finalText, media });
+            res.json({ role: "assistant", content: finalText, media, sources: links });
         } catch (e) {
             console.error(e);
             res.status(500).json({ error: { message: "Erreur du modèle." } });
