@@ -93,6 +93,7 @@ const BASE_SYSTEM_PROMPT =
 const WEB_FORMAT_PROMPT =
     "Format (interface web) : écris de façon naturelle et aérée, avec des paragraphes courts, et au besoin des titres courts (###), des listes et un peu de gras. " +
     "N'utilise JAMAIS de tableau ni le caractère | pour mettre en page, sauf si l'utilisateur demande explicitement un tableau. " +
+    "En maths et en sciences : étapes numérotées avec un titre court, chaque calcul important seul sur sa ligne entre $$, résultat final encadré avec \\boxed{}. " +
     "Pour toute formule mathématique, utilise la syntaxe LaTeX avec $...$ en ligne et $$...$$ pour les formules centrées. " +
     "Les crochets \\[ \\] et les parenthèses \\( \\) sont interdits.";
 
