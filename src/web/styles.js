@@ -14,6 +14,7 @@ module.exports = `
 .gen div { position:relative; border-radius:20px; } .gen canvas { display:block; width:100%; height:auto; }
 .gen em { position:absolute; right:10px; bottom:14px; font-style:normal; font-size:13px; padding:5px 12px; border-radius:999px; background:var(--soft); border:1px solid var(--line); }
 .gen.late { position:relative; background:var(--soft); border-radius:20px; padding-top:46px; } .gen.late b { position:absolute; top:16px; left:20px; color:var(--text); font-weight:600; } .gen.late em { display:none; }
+.katex-display { overflow-x:auto; overflow-y:hidden; padding:4px 0; }
 .tablewrap { overflow-x:auto; margin:0 0 .8em; } .tablewrap table { border-collapse:collapse; } .tablewrap th, .tablewrap td { text-align:left; padding:8px 12px; border-bottom:1px solid var(--line); }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
 html, body { height:100%; margin:0; }
