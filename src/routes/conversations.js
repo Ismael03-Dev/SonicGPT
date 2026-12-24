@@ -22,6 +22,12 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const IDLE_RESET_MINUTES = Number(process.env.IDLE_RESET_MINUTES) || 30;
 const HISTORY_LIMIT = 16;
 const HISTORY_CHARS = 2000;
+const CODE_HISTORY_CHARS = 16000;
+const CODE_REQUEST = /```|\b(code[rsz]?|scripts?|fonctions?|bugs?|programmes?|javascript|python|html|css)\b|\.(js|ts|py|php|html|css|json)\b|module\.exports|require\(/i;
+const CODE_PROMPT = `Demande de programmation. Cette consigne passe avant les règles de brièveté.
+Si un fichier d'exemple est fourni (dans ce message ou plus haut), reprends exactement sa structure : même framework, mêmes exports, mêmes noms de fonctions d'entrée et mêmes façons d'envoyer les messages. N'invente pas une autre plateforme.
+Une commande GoatBot exporte { config: { name, version, author, role, countDown, category, guide }, onStart: async function ({ message, event, args, api, usersData }) }, répond avec message.reply et joint une image avec global.utils.getStreamFromURL(url).
+Livre le fichier complet dans un seul bloc de code, sans passage omis, puis explique en deux phrases comment l'installer. N'invente ni bibliothèque ni API. Avant de répondre, relis la syntaxe, les imports et la gestion des erreurs.`;
 const FALLBACK_TEXT_MODELS = ["openai/gpt-oss-20b"];
 const VISION_MODELS = ["qwen/qwen3.8-27b", "meta-llama/llama-4-scout-17b-16e-instruct"];
 
@@ -183,7 +189,8 @@ router.post("/conversations/:id/messages", async (req, res) => {
         const chosenModel = modelIn && MODELS[modelIn] ? modelIn : conversation.model;
         const modelConfig = resolveModel(chosenModel);
         const temperature = tempIn ?? modelConfig.temperature;
-        const max_tokens = maxIn ?? modelConfig.maxTokens;
+        const wantsCode = CODE_REQUEST.test(String(content || ""));
+        const max_tokens = maxIn ?? (wantsCode ? Math.max(modelConfig.maxTokens, 6000) : modelConfig.maxTokens);
         if (chosenModel !== conversation.model) {
             await db.execute({ sql: "UPDATE conversations SET model = ? WHERE id = ?", args: [chosenModel, req.params.id] });
         }
@@ -204,7 +211,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
         else if (imageBase64) { lastImageBase64 = imageBase64; lastImageMimeType = imageMimeType || "image/jpeg"; lastImageUrl = null; }
 
         const historyResult = await db.execute({ sql: "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?", args: [req.params.id, HISTORY_LIMIT] });
-        const history = historyResult.rows.map(r => ({ role: r.role, content: String(r.content).slice(0, HISTORY_CHARS) })).reverse();
+        const history = historyResult.rows.map(r => ({ role: r.role, content: String(r.content).slice(0, CODE_REQUEST.test(r.content) ? CODE_HISTORY_CHARS : HISTORY_CHARS) })).reverse();
         const countResult = await db.execute({ sql: "SELECT COUNT(*) as total FROM messages WHERE conversation_id = ?", args: [req.params.id] });
         const isFirstMessage = Number(countResult.rows[0]?.total || 0) === 0;
 
@@ -231,7 +238,8 @@ router.post("/conversations/:id/messages", async (req, res) => {
         const activeModels = effectiveImageUrl ? VISION_MODELS : [modelConfig.mistralModel, ...FALLBACK_TEXT_MODELS.filter(m => m !== modelConfig.mistralModel)];
         const toolsForThisTurn = webAccess ? TOOLS : undefined;
 
-        const reasoningEffort = modelConfig.reasoning || detectReasoningEffort(content);
+        const reasoningEffort = wantsCode ? "high" : (modelConfig.reasoning || detectReasoningEffort(content));
+        if (wantsCode) fullMessages[0].content += "\n\n" + CODE_PROMPT;
 
         const finalizeConversation = async (assistantContent, newLastImageBase64, newLastImageMimeType, newLastImageUrl) => {
             try {
