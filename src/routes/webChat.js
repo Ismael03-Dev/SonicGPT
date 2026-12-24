@@ -10,7 +10,10 @@ const HEAD = [
     '<meta name="theme-color" content="#efeee9" media="(prefers-color-scheme: light)">',
     '<meta name="theme-color" content="#1a1a18" media="(prefers-color-scheme: dark)">',
     "<title>SonicGPT</title>",
-    '<link rel="icon" type="image/jpeg" href="https://i.imgur.com/c4BriR6.jpeg">',
+    '<link rel="icon" type="image/png" href="/icons/192.png">',
+    '<link rel="manifest" href="/manifest.webmanifest">',
+    '<link rel="apple-touch-icon" href="/icons/180.png">',
+    '<meta name="mobile-web-app-capable" content="yes">',
     '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">',
     '<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>',
     '<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js"></script>'
@@ -28,6 +31,7 @@ function renderChatPage() {
         markup,
         "<script>var ICONS = " + JSON.stringify(icons) + ";</script>",
         "<script>" + script + "</script>",
+        '<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(function () {});</script>',
         "</body>",
         "</html>"
     ].join("\n");
