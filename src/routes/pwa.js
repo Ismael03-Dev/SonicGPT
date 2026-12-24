@@ -34,6 +34,16 @@ self.addEventListener("fetch", event => {
     event.respondWith(fetch(event.request).catch(() => caches.match("/offline")));
 });`;
 
+const ASSET_LINKS = [{
+    relation: ["delegate_permission/common.handle_all_urls"],
+    target: {
+        namespace: "android_app",
+        package_name: "app.vercel.sonic_gpt.twa",
+        sha256_cert_fingerprints: ["59:86:91:9A:C2:3C:64:12:D5:DA:78:4C:81:92:98:B8:9A:72:AE:CF:7D:BF:22:08:4C:91:4A:4A:15:4A:10:2F"]
+    }
+}];
+
+router.get("/.well-known/assetlinks.json", (req, res) => res.type("application/json").send(JSON.stringify(ASSET_LINKS)));
 router.get("/manifest.webmanifest", (req, res) => res.type("application/manifest+json").send(JSON.stringify(MANIFEST)));
 router.get("/sw.js", (req, res) => res.set("Cache-Control", "no-cache").type("application/javascript").send(WORKER));
 router.get("/offline", (req, res) => res.type("html").send(OFFLINE));
