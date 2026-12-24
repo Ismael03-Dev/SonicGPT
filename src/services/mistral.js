@@ -1,3 +1,4 @@
+const { geminiFallback, stripExtras } = require("./gemini");
 const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
 
 function buildHeaders() {
@@ -10,7 +11,7 @@ const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 async function fetchWithRetry(body, maxRetries = 1) {
     let lastError;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        const response = await fetch(GROQ_API_URL, { method: "POST", headers: buildHeaders(), body: JSON.stringify(body) });
+        const response = await fetch(GROQ_API_URL, { method: "POST", headers: buildHeaders(), body: JSON.stringify(stripExtras(body)), signal: AbortSignal.timeout(30000) });
         if (response.status !== 429 && response.status !== 503) return response;
         const errText = await response.text().catch(() => "");
         lastError = new Error(`Groq API error ${response.status}: ${errText}`);
@@ -45,11 +46,15 @@ async function callMistralOnce({ model, messages, tools, toolChoice = "auto", te
         body.tool_choice = toolChoice;
     }
 
-    const response = await fetchWithRetry(body);
-    if (!response.ok) {
-        const errText = await response.text().catch(() => "");
-        console.error(`[mistral] Erreur Groq: ${response.status}`, errText.slice(0, 200));
-        throw new Error(`Groq API error ${response.status}: ${errText}`);
+    let response;
+    try {
+        response = await fetchWithRetry(body);
+        if (!response.ok) {
+            const errText = await response.text().catch(() => "");
+            throw new Error(`Groq API error ${response.status}: ${errText}`);
+        }
+    } catch (e) {
+        response = await geminiFallback(body, e);
     }
 
     const json = await response.json();
