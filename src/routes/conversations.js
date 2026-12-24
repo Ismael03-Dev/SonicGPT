@@ -11,6 +11,7 @@ const { runToolLoop } = require("../services/agent");
 const { consume, reject } = require("../services/quota");
 const memory = require("../services/memory");
 const { tavilySearch } = require("../services/tavily");
+const { geminiFallback, stripExtras } = require("../services/gemini");
 const { collectSources, uniqueSources, wantsLinks, linksText } = require("../services/sources");
 const { claimsImage, modelFacing, mediaMarker, NUDGE } = require("../services/imageGuard");
 
@@ -39,21 +40,26 @@ async function openGroqStream(models, baseBody) {
     for (const model of models) {
         const body = { ...baseBody, model };
         if (!model.includes("gpt-oss")) delete body.reasoning_effort;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 30000);
         try {
             const response = await fetch(GROQ_URL, {
+                signal: controller.signal,
                 method: "POST",
                 headers: { "Content-Type": "application/json", "Authorization": `Bearer ${process.env.GROQ_API_KEY}` },
-                body: JSON.stringify(body)
+                body: JSON.stringify(stripExtras(body))
             });
             if (response.ok) return response;
             const text = await response.text().catch(() => "");
             lastError = new Error(`Groq API error ${response.status}: ${text.slice(0, 200)}`);
         } catch (e) {
             lastError = e;
+        } finally {
+            clearTimeout(timer);
         }
         console.error(`[groq] ${model} indisponible :`, lastError.message);
     }
-    throw lastError || new Error("Aucun modèle disponible.");
+    return geminiFallback(baseBody, lastError || new Error("Aucun modèle disponible."));
 }
 
 function makeTitle(text) {
@@ -351,9 +357,10 @@ router.post("/conversations/:id/messages", async (req, res) => {
                             send({ type: "delta", delta: delta.content, done: false });
                         }
                         for (const piece of delta.tool_calls || []) {
-                            const index = piece.index ?? 0;
+                            const index = piece.index ?? (piece.id ? calls.length : Math.max(calls.length - 1, 0));
                             const call = calls[index] || (calls[index] = { id: "", name: "", args: "" });
                             if (piece.id) call.id = piece.id;
+                            if (piece.extra_content) call.extra = piece.extra_content;
                             if (piece.function?.name) call.name += piece.function.name;
                             if (piece.function?.arguments) call.args += piece.function.arguments;
                         }
@@ -386,7 +393,8 @@ router.post("/conversations/:id/messages", async (req, res) => {
                         tool_calls: toolCalls.map((call, i) => ({
                             id: call.id || `call_${step}_${i}`,
                             type: "function",
-                            function: { name: call.name, arguments: call.args || "{}" }
+                            function: { name: call.name, arguments: call.args || "{}" },
+                            ...(call.extra ? { extra_content: call.extra } : {})
                         }))
                     });
 
