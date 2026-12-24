@@ -19,6 +19,8 @@ const accountRoutes = require("./routes/account");
 const legalRoutes = require("./routes/legal");
 const { renderChatPage } = require("./routes/webChat");
 
+const pwaRoutes = require("./routes/pwa");
+
 const app = express();
 
 app.use(cors());
@@ -28,6 +30,8 @@ app.get("/", (req, res) => {
     res.set("Content-Type", "text/html");
     res.send(renderChatPage());
 });
+
+app.use(pwaRoutes);
 
 app.get("/status", (req, res) => {
     res.json({ name: "SonicGPT API", health: "ok" });
