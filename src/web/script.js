@@ -20,6 +20,14 @@ function renderMarkdown(text) {
     blocks.push('<div class="code"><div class="code-head"><span>' + lang + '</span><button class="copy" data-copy="code">' + ICONS.copy + "<em>Copier</em></button></div><pre><code>" + code.replace(/^\w*\n/, "").trim() + "</code></pre></div>");
     return "\u0000" + (blocks.length - 1) + "\u0000";
   });
+  var formulas = [];
+  html = html.replace(/(\x60[^\x60\n]*\x60)|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?!\s)([^$\n]*?[^$\s\\])\$(?!\d)/g, function (m, code, a, b, c, d) {
+    if (code) return code;
+    var big = a || b;
+    var mark = big ? "$$" : "$";
+    formulas.push(mark + String(big || c || d).replace(/\n/g, " ") + mark);
+    return String.fromCharCode(1) + (formulas.length - 1) + String.fromCharCode(1);
+  });
   html = html.replace(/(^[ \t]*[|].*[|][ \t]*$\n?)+/gm, function (block) {
     var rows = block.trim().split("\n").filter(function (r) { return !/^[ \t|:-]+$/.test(r); });
     blocks.push('<div class="tablewrap"><table>' + rows.map(function (r, i) {
@@ -35,7 +43,7 @@ function renderMarkdown(text) {
   html = html.trim().split(/\n\n+/).map(function (p) {
     return /^(\u0000\d+\u0000|<blockquote>)/.test(p) ? p : "<p>" + p.replace(/\n/g, "<br>") + "</p>";
   }).join("");
-  return html.replace(/\u0000(\d+)\u0000/g, function (m, i) { return blocks[+i]; });
+  return html.replace(/\u0000(\d+)\u0000/g, function (m, i) { return blocks[+i]; }).replace(/\u0001(\d+)\u0001/g, function (m, i) { return formulas[+i]; });
 }
 
 function renderMath(el) {
