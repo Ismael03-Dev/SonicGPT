@@ -161,6 +161,8 @@ button { font:inherit; color:inherit; cursor:pointer; }
 .keyitem button { border:0; background:transparent; color:var(--muted); padding:6px; border-radius:10px; }
 .keyitem button:hover { color:var(--danger); background:var(--soft); }
 .keydoc { margin:14px 0 0; background:var(--soft); border:1px solid var(--line); border-radius:14px; padding:12px; overflow-x:auto; font-size:12.5px; line-height:1.5; }
+.saved { display:block; max-width:min(100%,420px); border-radius:16px; margin-top:8px; }
+button { transition:transform .12s, opacity .12s; } button:active { transform:scale(.96); }
 .usage { padding:4px 12px 12px; font-size:12.5px; color:var(--muted); }
 .bar { height:5px; border-radius:99px; background:var(--line); margin-top:7px; overflow:hidden; }
 .bar i { display:block; height:100%; width:0; background:var(--accent); border-radius:99px; transition:width .3s; }
