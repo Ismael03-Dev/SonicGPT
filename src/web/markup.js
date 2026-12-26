@@ -1,6 +1,6 @@
 const I = require("./icons");
 
-const LOGO = "https://i.imgur.com/c4BriR6.jpeg";
+const LOGO = "/icons/512.png?v=2";
 
 const SUGGESTIONS = [
     ["Créer une image", "Dessine un paysage futuriste au coucher du soleil"],
