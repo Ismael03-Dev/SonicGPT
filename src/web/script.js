@@ -297,7 +297,7 @@ async function loadChat(id) {
     if (m.image) {
       var img = document.createElement("img");
       img.className = "saved";
-      img.alt = "Image créée par SonicGPT";
+      img.alt = "Image créée par HedgehogAI";
       img.src = "data:" + m.image.mimeType + ";base64," + m.image.base64;
       var link = document.createElement("a");
       link.href = img.src;
@@ -366,7 +366,7 @@ async function request(text, img) {
   els.sendBtn.innerHTML = ICONS.stop;
   els.sendBtn.setAttribute("aria-label", "Arrêter la réponse");
   var loader = null;
-  var status = addStatus("SonicGPT réfléchit...");
+  var status = addStatus("HedgehogAI réfléchit...");
   var isNew = !state.conversationId;
   var bubble = null, txt = null, mediaBox = null;
   var full = "", stepStart = 0, queued = false;
@@ -694,7 +694,7 @@ els.closeSettings.onclick = function () { els.settingsModal.classList.remove("on
 els.settingsModal.onclick = function (e) { if (e.target === els.settingsModal) els.settingsModal.classList.remove("on"); };
 els.memToggle.onchange = function () { fetch("/api/memories/settings", { method: "PUT", headers: jsonAuth(), body: JSON.stringify({ enabled: els.memToggle.checked }) }); };
 els.memClear.onclick = async function () {
-  if (!confirm("Effacer tout ce que SonicGPT a retenu sur toi ?")) return;
+  if (!confirm("Effacer tout ce que HedgehogAI a retenu sur toi ?")) return;
   await fetch("/api/memories", { method: "DELETE", headers: auth() });
   loadMemories();
 };
