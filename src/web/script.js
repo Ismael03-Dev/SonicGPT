@@ -294,6 +294,18 @@ async function loadChat(id) {
     var html = renderMarkdown(m.content);
     var bubble = addRow(m.role === "user" ? "user" : "bot", html, m.role === "user" ? "" : String(m.content || "").replace(/^\[Image (modifiée|générée) et envoyée[^\]]*\]\s*$/gm, "").trim());
     renderMath(bubble);
+    if (m.image) {
+      var img = document.createElement("img");
+      img.className = "saved";
+      img.alt = "Image créée par SonicGPT";
+      img.src = "data:" + m.image.mimeType + ";base64," + m.image.base64;
+      var link = document.createElement("a");
+      link.href = img.src;
+      link.download = "sonicgpt-image";
+      link.appendChild(img);
+      bubble.appendChild(link);
+    }
+    if (m.cards) bubble.appendChild(makeCards(m.cards));
   });
   loadConversations();
   scrollBottom();
@@ -372,7 +384,10 @@ async function request(text, img) {
     queued = true;
     requestAnimationFrame(function () {
       queued = false;
-      if (txt) { txt.innerHTML = renderMarkdown(full); scrollBottom(); }
+      if (!txt) return;
+      var near = els.scroll.scrollHeight - els.scroll.scrollTop - els.scroll.clientHeight < 140;
+      txt.innerHTML = renderMarkdown(full);
+      if (near) scrollBottom();
     });
   };
   var onEvent = function (ev) {
@@ -514,9 +529,17 @@ async function loadUsage() {
     var res = await fetch("/api/usage", { headers: auth() });
     var u = await res.json();
     els.usage.style.display = "block";
-    els.usageText.textContent = u.used + " / " + u.limit + " messages aujourd’hui" + (u.plan === "pro" ? " · Pro" : "");
-    els.usageBar.style.width = Math.min(100, Math.round(u.used / u.limit * 100)) + "%";
-    els.usage.classList.toggle("warn", u.used >= u.limit * 0.9);
+    var line = function (name, w) {
+      if (!w.resetAt) return name + " : " + w.percent + " % utilisé";
+      var date = new Date(w.resetAt);
+      var when = date.toLocaleString("fr-FR", name === "Session" ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
+      return name + " : " + w.percent + " % · réinitialisation " + when;
+    };
+    els.usageText.style.whiteSpace = "pre-line";
+    els.usageText.textContent = line("Session", u.session) + String.fromCharCode(10) + line("Semaine", u.week) + (u.plan === "pro" ? " · Pro" : "");
+    var top = Math.max(u.session.percent, u.week.percent);
+    els.usageBar.style.width = top + "%";
+    els.usage.classList.toggle("warn", top >= 90);
   } catch (e) {}
 }
 
