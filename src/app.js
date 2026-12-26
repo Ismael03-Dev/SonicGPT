@@ -34,7 +34,7 @@ app.get("/", (req, res) => {
 app.use(pwaRoutes);
 
 app.get("/status", (req, res) => {
-    res.json({ name: "SonicGPT API", health: "ok" });
+    res.json({ name: "HedgehogAI API", health: "ok" });
 });
 
 app.get("/api/me", async (req, res) => {
