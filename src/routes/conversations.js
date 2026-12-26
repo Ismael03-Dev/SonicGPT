@@ -138,8 +138,20 @@ router.get("/conversations/:id", async (req, res) => {
             return res.status(403).json({ error: { message: "Accès refusé." } });
         }
 
-        const messagesResult = await db.execute({ sql: "SELECT id, role, content, created_at FROM messages WHERE conversation_id = ? ORDER BY id ASC", args: [req.params.id] });
-        res.json({ ...conversation, messages: messagesResult.rows });
+        const messagesResult = await db.execute({ sql: "SELECT id, role, content, created_at, extra FROM messages WHERE conversation_id = ? ORDER BY id ASC", args: [req.params.id] });
+        let budget = 3500000;
+        const messages = messagesResult.rows.map(({ id, role, content, created_at, extra }) => ({ id, role, content, created_at, extra }));
+        for (let i = messages.length - 1; i >= 0; i--) {
+            const { extra, ...message } = messages[i];
+            let saved = {};
+            try { saved = JSON.parse(extra || "{}"); } catch {}
+            if (saved.image) {
+                budget -= saved.image.base64.length;
+                if (budget < 0) delete saved.image;
+            }
+            messages[i] = { ...message, ...saved };
+        }
+        res.json({ ...conversation, messages });
     } catch (e) { console.error(e); res.status(500).json({ error: { message: "Erreur serveur." } }); }
 });
 
@@ -241,6 +253,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
         const reasoningEffort = wantsCode ? "high" : (modelConfig.reasoning || detectReasoningEffort(content));
         if (wantsCode) fullMessages[0].content += "\n\n" + CODE_PROMPT;
 
+        let savedCards = null;
         const finalizeConversation = async (assistantContent, newLastImageBase64, newLastImageMimeType, newLastImageUrl) => {
             try {
                 const updates = ["updated_at = datetime('now')"]; const args = [];
@@ -248,7 +261,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
                 if (newLastImageBase64) { updates.push("last_image_base64 = ?", "last_image_mime = ?", "last_image_url = NULL"); args.push(newLastImageBase64, newLastImageMimeType || "image/jpeg"); }
                 else if (newLastImageUrl) { updates.push("last_image_url = ?", "last_image_base64 = NULL", "last_image_mime = NULL"); args.push(newLastImageUrl); }
                 args.push(req.params.id);
-                await db.batch([{ sql: `UPDATE conversations SET ${updates.join(", ")} WHERE id = ?`, args }, { sql: "INSERT INTO messages (conversation_id, role, content) VALUES (?, 'assistant', ?)", args: [req.params.id, assistantContent] }], "write");
+                await db.batch([{ sql: `UPDATE conversations SET ${updates.join(", ")} WHERE id = ?`, args }, { sql: "INSERT INTO messages (conversation_id, role, content, extra) VALUES (?, 'assistant', ?, ?)", args: [req.params.id, assistantContent, newLastImageBase64 || savedCards ? JSON.stringify({ image: newLastImageBase64 ? { base64: newLastImageBase64, mimeType: newLastImageMimeType || "image/jpeg" } : undefined, cards: savedCards || undefined }) : null] }], "write");
             } catch (e) {
                 if (e.message && e.message.includes("FOREIGN KEY")) return;
                 console.error("[finalizeConversation] Erreur :", e.message);
@@ -449,6 +462,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
                 }
 
                 const links = uniqueSources(sources);
+                if (source === "web" && wantsLinks(content) && links.length) savedCards = links.slice(0, 4);
                 if (source === "bot" && wantsLinks(content)) {
                     const block = linksText(links);
                     if (block) { send({ type: "delta", delta: block, done: false }); fullText += block; }
