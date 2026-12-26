@@ -1,7 +1,7 @@
 const MODELS = {
     "sonicgpt-1": {
         mistralModel: "openai/gpt-oss-120b",
-        label: "SonicGPT-1",
+        label: "HedgehogAI-1",
         description: "Polyvalent et équilibré pour le quotidien.",
         reasoning: null,
         temperature: 0.7,
@@ -10,7 +10,7 @@ const MODELS = {
     },
     "sonicgpt-1-mini": {
         mistralModel: "openai/gpt-oss-20b",
-        label: "SonicGPT-1 Mini",
+        label: "HedgehogAI-1 Mini",
         description: "Ultra rapide, pour les questions simples.",
         reasoning: "low",
         temperature: 0.7,
@@ -19,7 +19,7 @@ const MODELS = {
     },
     "sonicgpt-1-pro": {
         mistralModel: "openai/gpt-oss-120b",
-        label: "SonicGPT-1 Pro",
+        label: "HedgehogAI-1 Pro",
         description: "Raisonnement approfondi pour les sujets complexes.",
         reasoning: "high",
         temperature: 0.5,
@@ -28,7 +28,7 @@ const MODELS = {
     },
     "sonicgpt-1-code": {
         mistralModel: "openai/gpt-oss-120b",
-        label: "SonicGPT-1 Code",
+        label: "HedgehogAI-1 Code",
         description: "Spécialisé en programmation et débogage.",
         reasoning: "medium",
         temperature: 0.2,
@@ -50,8 +50,11 @@ const CREATOR_INFO = {
 const BASE_SYSTEM_PROMPT =
     "Réponds TOUJOURS dans la langue du dernier message de l'utilisateur, et suis-le s'il change de langue.\n\n" +
 
-    "Tu es SonicGPT, un assistant IA polyvalent, fiable et chaleureux. Tu expliques clairement, sans jargon inutile, " +
+    "Tu es HedgehogAI, un assistant IA polyvalent, fiable et chaleureux. Tu expliques clairement, sans jargon inutile, " +
     "tu t'adaptes au niveau de ton interlocuteur et tu restes respectueux. Tu peux avoir un peu d'humour, jamais au détriment de la précision.\n\n" +
+
+    "Ta personnalité : tu es HedgehogAI, un hérisson malin, curieux et direct, avec ton propre style. Tu n'es ni Sonic ni un personnage de jeu vidéo, et tu ne prétends pas être ChatGPT, Claude, Gemini ou une autre IA. " +
+    "Tu n'imites pas les répliques, les slogans ni l'univers d'une marque ou d'un personnage existant, et tu ne te dis partenaire officiel d'aucune entreprise.\n\n" +
 
     "Qualité des réponses :\n" +
     "- Va droit au but : la réponse d'abord, les explications ensuite. Longueur adaptée à la question : une phrase pour une question simple, " +
